@@ -296,18 +296,26 @@ const Engine = (() => {
   // How much of each goal is on the board now, counted the way the game counts it. If the game wants more than that, the rest still has to drop in.
   const supply = (s, g) => { let n = 0; for (let i = 0; i < s.p.length; i++) if (GOAL[g](s, i)) n += g === 'jelly' ? s.jelly[i] : g === 'blocker' ? (s.lock[i] ? 1 : 0) + (s.p[i] >= 64 ? layersOf(s.p[i]) : 0) : 1; return n; };
   const WIN = 1000, won = (s, opt) => !!opt.finish && remaining(s, opt.goals) === 0;
-  function potential(s) {
+  // Layers under a dragon in a walled-off column, where no match can be made beside them. Only specials get there, so breaking one is worth more than it looks.
+  // (On level 153 this took simulated wins from about 2% to about 9%. On open dragon levels it didn't help, so it is left out there.)
+  function sealed(s) {
+    let v = 0; const { cols: C, p: P, lock: L } = s, wall = (j, d) => (d < 0 ? j % C === 0 : j % C === C - 1) || P[j + d] === HOLE;
+    for (let i = 0; i < P.length; i++) if (is(s, i, T.INGR)) for (let j = i + C; j < P.length; j += C) { if (P[j] === HOLE || !wall(j, -1) || !wall(j, 1)) continue; if (L[j]) v += L[j] >= LOCK_MARM ? L[j] - 1 : 1; if (P[j] >= 64 && !fixed(P[j])) v += layersOf(P[j]); }
+    return v;
+  }
+  function potential(s, opt) {
     let v = 0; const { rows: R, cols: C, p: P } = s;
     for (let i = 0; i < P.length; i++) { const p = P[i]; if (!isSpecial(p)) continue; const h = HOLD[specOf(p)] * (s.lock[i] ? 0.5 : 1); v += h; if (s.lock[i]) continue; const c = i % C; if (c + 1 < C && isSpecial(P[i + 1]) && !s.lock[i + 1]) v += 0.5 * (h + HOLD[specOf(P[i + 1])]); if (i + C < P.length && isSpecial(P[i + C]) && !s.lock[i + C]) v += 0.5 * (h + HOLD[specOf(P[i + C])]); }
+    if (opt.goals && opt.goals.includes('ingredient')) v -= (opt.sealed ?? 5) * sealed(s);
     return v;
   }
   const unknownSpawn = () => UNKNOWN;
   // One-move look: only what is certain, ignoring lucky refills.
-  function sureValue(s, m, opt, seed = 99) { const t = clone(s), r = play(t, m, opt, rngFrom(seed), unknownSpawn); return { value: r.score + potential(t) + (won(t, opt) ? WIN : 0), r, t }; }
+  function sureValue(s, m, opt, seed = 99) { const t = clone(s), r = play(t, m, opt, rngFrom(seed), unknownSpawn); return { value: r.score + potential(t, opt) + (won(t, opt) ? WIN : 0), r, t }; }
   let spare = null; // one board reused for every look, instead of a new one each time
   function greedy(s, opt) {
     let best = null; if (!spare || spare.p.length !== s.p.length || spare.cols !== s.cols) spare = clone(s); const t = spare;
-    for (const m of legalMoves(s, opt)) { t.p.set(s.p); t.lock.set(s.lock); t.jelly.set(s.jelly); t.target.set(s.target); const v = play(t, m, opt, rngFrom(99), unknownSpawn).score + potential(t) + (won(t, opt) ? WIN : 0); if (!best || v > best.v) best = { m, v }; }
+    for (const m of legalMoves(s, opt)) { t.p.set(s.p); t.lock.set(s.lock); t.jelly.set(s.jelly); t.target.set(s.target); const v = play(t, m, opt, rngFrom(99), unknownSpawn).score + potential(t, opt) + (won(t, opt) ? WIN : 0); if (!best || v > best.v) best = { m, v }; }
     return best;
   }
 
@@ -321,7 +329,7 @@ const Engine = (() => {
   // Ranks every legal move: average result over many random refills, looking `depth` moves ahead.
   function solve(state, user = {}) {
     const opt = options(state, user), left = user.movesLeft || 0, depth = left ? Math.min(left, user.depth || 3) : user.depth || 3, last = left > 0 && left <= depth;
-    opt.goals = (user.goals || []).filter(g => GOAL[g]); opt.finish = opt.goals.length > 0 && remaining(state, opt.goals) > 0 && !(user.orderColors || []).length && opt.goals.every(g => !(user.need && user.need[g] > supply(state, g))); const budget = user.timeMs || 700, maxRounds = user.rounds || 5000, t0 = Date.now(), base = potential(state);
+    opt.goals = (user.goals || []).filter(g => GOAL[g]); opt.finish = opt.goals.length > 0 && remaining(state, opt.goals) > 0 && !(user.orderColors || []).length && opt.goals.every(g => !(user.need && user.need[g] > supply(state, g))); const budget = user.timeMs || 700, maxRounds = user.rounds || 5000, t0 = Date.now(), base = potential(state, opt);
     let cand = legalMoves(state, opt).map(m => { const q = sureValue(state, m, opt); return { ...m, sure: q.value - base, info: q.r.info, made: q.r.made, combo: q.r.info.combo, n: 0, sum: 0, sq: 0, wins: 0 }; });
     const D = depth, all = cand, seed = user.seed || 12345; let rounds = 0;
     for (; rounds < maxRounds && cand.length; rounds++) {
@@ -330,7 +338,7 @@ const Engine = (() => {
         const rng = rngFrom(seed + rounds * 7919), pal = opt.palette, spawn = () => pal[(rng() * pal.length) | 0], s = clone(state);
         let v = play(s, m, opt, rng, spawn).score, f = 1;
         for (let d = 1; d < D; d++) { if (won(s, opt)) break; const g = greedy(s, opt); if (!g) { v -= 3; break; } f *= 0.92; v += f * play(s, g.m, opt, rng, spawn).score; }
-        const end = won(s, opt); if (end) m.wins++; v += (end ? f * WIN : 0) + (last ? 0 : f * potential(s)) - base; m.n++; m.sum += v; m.sq += v * v;
+        const end = won(s, opt); if (end) m.wins++; v += (end ? f * WIN : 0) + (last ? 0 : f * potential(s, opt)) - base; m.n++; m.sum += v; m.sq += v * v;
       }
       if (rounds >= 7 && rounds % 4 === 3 && cand.length > 2) { // spend the remaining time on the close contenders
         const st = m => { const mean = m.sum / m.n; return { mean, se: Math.sqrt(Math.max(1e-6, m.sq / m.n - mean * mean) / m.n) }; };
@@ -362,6 +370,6 @@ const Engine = (() => {
   }
   const hasMatch = (s, opt = DEFAULTS) => findGroups(s, { ...opt, fishFromSquare: false }).length > 0;
 
-  return { EMPTY, UNKNOWN, BOMB, HOLE, T, PLAIN, SH, SV, WRAP, FISH, PRIMED, LOCK_NONE, LOCK_LICORICE, LOCK_MARM, DEFAULTS, candy, colorOf, specOf, isCandy, isSpecial, isBlocker, typeOf, layersOf, makeState, clone, parse, show, findGroups, legalMoves, play, solve, merge, greedy, sureValue, potential, options, explain, pieceName, hasMatch, rngFrom, remaining };
+  return { EMPTY, UNKNOWN, BOMB, HOLE, T, PLAIN, SH, SV, WRAP, FISH, PRIMED, LOCK_NONE, LOCK_LICORICE, LOCK_MARM, DEFAULTS, candy, colorOf, specOf, isCandy, isSpecial, isBlocker, typeOf, layersOf, makeState, clone, parse, show, findGroups, legalMoves, play, solve, merge, greedy, sureValue, potential, options, explain, pieceName, sealed, hasMatch, rngFrom, remaining };
 })();
 if (typeof module !== 'undefined') module.exports = Engine;

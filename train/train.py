@@ -7,7 +7,7 @@ from PIL import Image
 D=sys.argv[1]; HO=sys.argv[sys.argv.index('--holdout')+1] if '--holdout' in sys.argv else None
 OUT=sys.argv[sys.argv.index('--out')+1] if '--out' in sys.argv else None
 rng=np.random.default_rng(7); N=14
-KIND=['hole','candy','bomb','F1','F2','F3','F4','F5','swirl','machine','chocolate','ingredient','ribbon','gum','jelly','bubbles','W1','W2','W3','W4','citrus']
+KIND=['hole','candy','bomb','F1','F2','F3','F4','F5','swirl','machine','chocolate','ingredient','ribbon','gum','jelly','bubbles','W1','W2','W3','W4']
 COL=['r','o','y','g','b','p']; SPEC=['','h','v','w','f']; LOCK=['none','licorice','marmalade','honey']
 def parse(l):
     if l=='.': return (0,-1,-1,0)
@@ -17,7 +17,7 @@ def parse(l):
     if l=='HN': return (8,-1,-1,3)
     if l=='F': return (5,-1,-1,lock)
     if l in KIND: return (KIND.index(l),-1,-1,lock)
-    k={'S':8,'BB':2,'GM':9,'CH':10,'IN':11,'RB':12,'GU':13,'JG':14,'BU':15,'CT':20}.get(l)
+    k={'S':8,'BB':2,'GM':9,'CH':10,'IN':11,'RB':12,'GU':13,'JG':14,'BU':15}.get(l)
     if k is not None: return (k,-1,-1,lock)
     return (1,COL.index(l[0]),SPEC.index(l[1:]),lock)
 def patch(im,x0,y0,pw,ph,jx=0,jy=0,z=1):   # must match Vision.patch
@@ -57,6 +57,18 @@ ropes=[]
 for g,n,x,y,pw,ph,p,l in tr:
     if l[0]=='x' and l!='xBB':
         a=patch(shots[n],x,y,pw,ph); m=np.clip((95-a.max(2))/40,0,1); ropes.append((a,m[...,None]))
+# The phone game's marmalade is a yellow glaze: every pixel is a fixed mix of glaze and the piece below. Fit that mix from pieces seen both with and without it.
+HL=sys.argv[sys.argv.index('--holdlabel')+1].split(',') if '--holdlabel' in sys.argv else []
+te=te or [c for c in tr if c[7] in HL]; tr=[c for c in tr if c[7] not in HL]
+def glaze():
+    A=[];B=[]; mean=lambda L:np.mean([patch(shots[n],x,y,pw,ph) for g,n,x,y,pw,ph,p,l in L],0)
+    for l in sorted({c[7] for c in tr if c[1].startswith(('live_l15','user_b','game1_0')) and c[7][0]=='m'}):
+        top=[c for c in tr if c[7]==l and c[1].startswith(('live_l15','user_b','game1_0'))][:12]; low=[c for c in tr if c[7]==l[1:] and c[1].startswith(('live','user','game1','knee'))][:12]
+        if low: A.append(mean(low)); B.append(mean(top))
+    if len(A)<4: return None
+    A,B=np.array(A),np.array(B); a0=A.mean(0); b0=B.mean(0); g=((A-a0)*(B-b0)).sum((0,3))/(((A-a0)**2).sum((0,3))+3*40**2*3); g=np.clip(g,0,1)[...,None]
+    return g,b0-g*a0
+GLAZE=glaze(); print('glaze',None if GLAZE is None else np.round(GLAZE[0][::4,::4,0],2).tolist())
 def bgcol():
     t=rng.random()
     if t<.45: c=np.array([70,90,125])+rng.normal(0,18,3)
@@ -124,7 +136,7 @@ goals=[g for g in json.load(open(f'{D}/hdr/icons.json')) if g['src'] not in HS] 
 for g in goals: gby.setdefault(g['l'],[]).append(np.array(g['v'],np.float32).reshape(N,N,3))
 def mirror(p): p=p.copy(); p[8:,7:]=p[8:,:7][:,::-1]; return p  # as src/header.js does, to hide the count
 labels=sorted(set(by)|set(sby)|({'rf','yf','gf'} if by.get('of') else set())); w=np.array([min(260,60+len(by.get(l,[])))*(3.2 if l=='.' else 1) for l in labels],float); w/=w.sum()
-ICON=[l for l in labels if l[0] not in'xm.' and l not in('?','HN','JG','BU','CT')]+[c for c in 'roygbp' if c in labels]*3
+ICON=[l for l in labels if l[0] not in'xm.' and l not in('?','HN','JG','BU')]+[c for c in 'roygbp' if c in labels]*3
 def make(n):
     X=np.zeros((n,N*N*3),np.float32); Y=np.zeros((n,4),int)
     for i,k in enumerate(rng.choice(len(labels),n,p=w)):
@@ -137,6 +149,8 @@ def make(n):
         if y[0]>0 and rng.random()<.03: p=mirror(p)
         if ropes and y[0] in(1,2,3,4,5,6,7) and y[3]==0 and rng.random()<.16:
             a,m=ropes[rng.integers(len(ropes))]; p=p*(1-m)+a*m; y[3]=1
+        if GLAZE and y[0] not in(0,9,14,15) and y[3]==0 and rng.random()<.13:
+            p=np.clip(GLAZE[0]*rng.uniform(.8,1.15)*p+GLAZE[1]+rng.normal(0,6,3),0,255); y[3]=2
         if y[0]==1 and rng.random()<.14: p=glow(p)
         if y[0]>0 and rng.random()<.04: p=pointer(p)
         X[i]=(aug(p)/127.5-1).reshape(-1); Y[i]=y

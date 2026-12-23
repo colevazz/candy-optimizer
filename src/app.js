@@ -4,7 +4,7 @@
   try { for (const k of Object.keys(localStorage)) if (k.startsWith('candyopt.')) localStorage.removeItem(k); } catch { /* storage is blocked, so there is nothing to clear */ }
   const video = $('video'), view = $('view'), full = document.createElement('canvas'), crop = document.createElement('canvas');
   const HEX = ['', '#e8262a', '#ff8a1c', '#ffd21a', '#2fb52f', '#2f7cf6', '#b13cf0'], NAMES = ['', 'red', 'orange', 'yellow', 'green', 'blue', 'purple'];
-  const APP = 9;
+  const APP = 10;
   const S = { source: null, image: null, grid: null, manual: false, cells: null, state: null, key: '', seen: 0, solved: '', result: null, pick: 0, marks: {}, busy: false, job: 0, lost: 0, odd: 0, lastFind: 0, moved: 0, show: false, drag: null, box: null, held: null, trouble: null, sum: 0, still: 0, asked: 0, prev: null, fishYes: 0, fishNo: 0, movesLeft: null, lessons: [] };
 
   let F = null; // the square being corrected

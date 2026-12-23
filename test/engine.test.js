@@ -52,3 +52,12 @@ test('pooling several searches gives the same as one long one would', () => {
   assert.equal(E.merge([one]), one); two.moves.forEach((m, i) => { assert.ok(Math.abs(m.value - one.moves[i].value) < 1e-9); assert.equal(m.sims, 2 * one.moves[i].sims); });
   assert.equal(mix.moves.length, one.moves.length); assert.ok(mix.moves.every(m => Number.isFinite(m.value) && Number.isFinite(m.se)));
 });
+
+test('a dragon in a walled-off column: only the layers nobody can match beside count', () => {
+  const s = E.parse('I . g b\nmF2 . b g\nF1 . g b\n. . b g'); assert.equal(E.sealed(s), 4); // one marmalade, two frosting, one frosting
+  assert.equal(E.sealed(E.parse('I r g b\nmF2 g b g\nF1 r g b\nr g b g')), 0); // open column: nothing extra
+});
+test('marmalade over bubblegum takes a hit of its own first', () => {
+  const s = E.parse('r r b r\nmU2 g b g\nb g r g'), m = E.legalMoves(s, E.options(s)).find(m => m.a === 2 && m.b === 3); assert.ok(m);
+  E.play(s, m, E.options(s), E.rngFrom(1), () => E.UNKNOWN); assert.equal(s.lock[4], 0); assert.equal(E.layersOf(s.p[4]), 2);
+});
