@@ -26,8 +26,8 @@ const Engine = (() => {
 
   function rngFrom(seed) { let a = seed >>> 0 || 1; return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
-  function makeState(rows, cols) { const n = rows * cols; return { rows, cols, p: new Uint8Array(n), lock: new Uint8Array(n), jelly: new Uint8Array(n), target: new Uint8Array(n) }; }
-  const clone = s => ({ rows: s.rows, cols: s.cols, p: s.p.slice(), lock: s.lock.slice(), jelly: s.jelly.slice(), target: s.target.slice() });
+  function makeState(rows, cols) { const n = rows * cols; return { rows, cols, p: new Uint8Array(n), lock: new Uint8Array(n), jelly: new Uint8Array(n), target: new Uint8Array(n), balls: 0 /* gumballs still wanted from the machines; 0 = not counted in this level */ }; }
+  const clone = s => ({ rows: s.rows, cols: s.cols, p: s.p.slice(), lock: s.lock.slice(), jelly: s.jelly.slice(), target: s.target.slice(), balls: s.balls || 0 });
 
   // Text boards for tests: r o y g b p + h v w f, BB, S swirl, F1-5, C1-3 chocolate, T1-5 toffee, K1-2 cake, P1-3 shell, U1-5 bubblegum, M machine, I ingredient, '.' hole, '_' empty, '?' unknown; prefix x licorice lock, m marmalade; suffix +1/+2 jelly, * target
   function parse(text) {
@@ -124,7 +124,10 @@ const Engine = (() => {
       const p = s.p[i], t = typeOf(p), L = layersOf(p);
       if (fixed(p)) return;
       if (t === T.SHELL && adjacent) return;           // licorice shell / popcorn: special candies only
-      if (t === T.MACHINE) { gain('blockers', W.blocker, i); return; }
+      if (t === T.MACHINE) { // every touch takes one ball from a counter all machines share, and they leave together when it runs out
+        gain('blockers', W.blocker, i); if (s.balls && !--s.balls) for (let k = 0; k < n; k++) if (s.p[k] !== HOLE && s.p[k] >= 64 && typeOf(s.p[k]) === T.MACHINE) { s.p[k] = EMPTY; hitJelly(k); }
+        return;
+      }
       if (L > 1) { s.p[i] = p - 1; gain(t === T.CHOC ? 'choc' : 'blockers', W.blocker, i); return; }
       if (t === T.SHELL) { s.p[i] = BOMB; gain('blockers', W.blocker + 6, i); return; }
       s.p[i] = EMPTY; hitJelly(i);
@@ -290,11 +293,11 @@ const Engine = (() => {
   // Value of specials still on the board, and of specials sitting next to each other.
   const HOLD = [0, 5, 5, 6.5, 5, 0, 0, 15];
   // The level is over once everything the player picked as a goal is gone.
-  const GOAL = { jelly: (s, i) => s.jelly[i], ingredient: (s, i) => is(s, i, T.INGR), choc: (s, i) => is(s, i, T.CHOC), swirl: (s, i) => is(s, i, T.SWIRL), blocker: (s, i) => s.lock[i] || (s.p[i] >= 64 && s.p[i] < 255 && ![T.INGR, T.SWIRL, T.CHOC, T.MACHINE].includes(typeOf(s.p[i]))) };
+  const GOAL = { jelly: (s, i) => s.jelly[i], ingredient: (s, i) => is(s, i, T.INGR), choc: (s, i) => is(s, i, T.CHOC), swirl: (s, i) => is(s, i, T.SWIRL), blocker: (s, i) => s.lock[i] || (s.p[i] >= 64 && s.p[i] < 255 && ![T.INGR, T.SWIRL, T.CHOC, s.balls ? 0 : T.MACHINE].includes(typeOf(s.p[i]))) };
   const is = (s, i, t) => s.p[i] !== HOLE && s.p[i] >= 64 && typeOf(s.p[i]) === t;
   const remaining = (s, goals) => { let n = 0; for (const g of goals) if (GOAL[g]) for (let i = 0; i < s.p.length; i++) if (GOAL[g](s, i)) n++; return n; };
   // How much of each goal is on the board now, counted the way the game counts it. If the game wants more than that, the rest still has to drop in.
-  const supply = (s, g) => { let n = 0; for (let i = 0; i < s.p.length; i++) if (GOAL[g](s, i)) n += g === 'jelly' ? s.jelly[i] : g === 'blocker' ? (s.lock[i] ? 1 : 0) + (s.p[i] >= 64 ? layersOf(s.p[i]) : 0) : 1; return n; };
+  const supply = (s, g) => { let n = 0; for (let i = 0; i < s.p.length; i++) if (GOAL[g](s, i)) n += g === 'jelly' ? s.jelly[i] : g === 'blocker' ? (s.lock[i] ? 1 : 0) + (s.p[i] >= 64 && typeOf(s.p[i]) !== T.MACHINE ? layersOf(s.p[i]) : 0) : 1; return n + (g === 'blocker' && s.balls && s.p.some(p => p >= 64 && p < 255 && typeOf(p) === T.MACHINE) ? s.balls : 0); };
   const WIN = 1000, won = (s, opt) => !!opt.finish && remaining(s, opt.goals) === 0;
   // Layers under a dragon in a walled-off column, where no match can be made beside them. Only specials get there, so breaking one is worth more than it looks.
   // (On level 153 this took simulated wins from about 2% to about 9%. On open dragon levels it didn't help, so it is left out there.)
@@ -315,7 +318,7 @@ const Engine = (() => {
   let spare = null; // one board reused for every look, instead of a new one each time
   function greedy(s, opt) {
     let best = null; if (!spare || spare.p.length !== s.p.length || spare.cols !== s.cols) spare = clone(s); const t = spare;
-    for (const m of legalMoves(s, opt)) { t.p.set(s.p); t.lock.set(s.lock); t.jelly.set(s.jelly); t.target.set(s.target); const v = play(t, m, opt, rngFrom(99), unknownSpawn).score + potential(t, opt) + (won(t, opt) ? WIN : 0); if (!best || v > best.v) best = { m, v }; }
+    for (const m of legalMoves(s, opt)) { t.p.set(s.p); t.lock.set(s.lock); t.jelly.set(s.jelly); t.target.set(s.target); t.balls = s.balls; const v = play(t, m, opt, rngFrom(99), unknownSpawn).score + potential(t, opt) + (won(t, opt) ? WIN : 0); if (!best || v > best.v) best = { m, v }; }
     return best;
   }
 
@@ -328,16 +331,17 @@ const Engine = (() => {
 
   // Ranks every legal move: average result over many random refills, looking `depth` moves ahead.
   function solve(state, user = {}) {
+    if (user.balls) state = { ...state, balls: user.balls };
     const opt = options(state, user), left = user.movesLeft || 0, depth = left ? Math.min(left, user.depth || 3) : user.depth || 3, last = left > 0 && left <= depth;
     opt.goals = (user.goals || []).filter(g => GOAL[g]); opt.finish = opt.goals.length > 0 && remaining(state, opt.goals) > 0 && !(user.orderColors || []).length && opt.goals.every(g => !(user.need && user.need[g] > supply(state, g))); const budget = user.timeMs || 700, maxRounds = user.rounds || 5000, t0 = Date.now(), base = potential(state, opt);
-    let cand = legalMoves(state, opt).map(m => { const q = sureValue(state, m, opt); return { ...m, sure: q.value - base, info: q.r.info, made: q.r.made, combo: q.r.info.combo, n: 0, sum: 0, sq: 0, wins: 0 }; });
+    let cand = legalMoves(state, opt).map(m => { const q = sureValue(state, m, opt); return { ...m, sure: q.value - base, info: q.r.info, made: q.r.made, combo: q.r.info.combo, n: 0, sum: 0, sq: 0, wins: 0, then: new Map() }; });
     const D = depth, all = cand, seed = user.seed || 12345; let rounds = 0;
     for (; rounds < maxRounds && cand.length; rounds++) {
       if (!user.rounds && Date.now() - t0 > budget) break;
       for (const m of cand) {
         const rng = rngFrom(seed + rounds * 7919), pal = opt.palette, spawn = () => pal[(rng() * pal.length) | 0], s = clone(state);
         let v = play(s, m, opt, rng, spawn).score, f = 1;
-        for (let d = 1; d < D; d++) { if (won(s, opt)) break; const g = greedy(s, opt); if (!g) { v -= 3; break; } f *= 0.92; v += f * play(s, g.m, opt, rng, spawn).score; }
+        for (let d = 1; d < D; d++) { if (won(s, opt)) break; const g = greedy(s, opt); if (!g) { v -= 3; break; } if (d === 1) { const k = g.m.a * 1000 + g.m.b; m.then.set(k, (m.then.get(k) || 0) + 1); } f *= 0.92; v += f * play(s, g.m, opt, rng, spawn).score; }
         const end = won(s, opt); if (end) m.wins++; v += (end ? f * WIN : 0) + (last ? 0 : f * potential(s, opt)) - base; m.n++; m.sum += v; m.sq += v * v;
       }
       if (rounds >= 7 && rounds % 4 === 3 && cand.length > 2) { // spend the remaining time on the close contenders
@@ -346,7 +350,7 @@ const Engine = (() => {
         cand = cand.filter(m => { const q = st(m); return m === top || q.mean + 2.2 * Math.hypot(q.se, T0.se) > T0.mean; });
       }
     }
-    const moves = all.map(m => ({ a: m.a, b: m.b, tap: !!m.tap, value: m.n ? m.sum / m.n : m.sure, se: m.n > 1 ? Math.sqrt(Math.max(0, m.sq / m.n - (m.sum / m.n) ** 2) / m.n) : 0, sims: m.n, wins: m.n ? m.wins / m.n : 0, info: m.info, made: m.made.map(x => x.piece), combo: m.combo, alive: cand.includes(m) }));
+    const moves = all.map(m => ({ a: m.a, b: m.b, tap: !!m.tap, value: m.n ? m.sum / m.n : m.sure, se: m.n > 1 ? Math.sqrt(Math.max(0, m.sq / m.n - (m.sum / m.n) ** 2) / m.n) : 0, sims: m.n, wins: m.n ? m.wins / m.n : 0, info: m.info, made: m.made.map(x => x.piece), combo: m.combo, alive: cand.includes(m), then: [...m.then] /* follow-up moves [from * 1000 + to, times it came out best] */ }));
     moves.sort((x, y) => (y.alive - x.alive) || y.value - x.value);
     return { moves, rounds, ms: Date.now() - t0, depth: D, last, finish: opt.finish };
   }
@@ -354,10 +358,13 @@ const Engine = (() => {
   // Several workers think about the same board with different luck; this pools what they found.
   function merge(list) {
     if (list.length < 2) return list[0]; const at = new Map();
-    for (const r of list) for (const m of r.moves) { const k = m.a + ',' + m.b + ',' + m.tap, e = at.get(k); if (e) { e.n += m.sims; e.sum += m.sims * m.value; e.sq += m.sims * (m.se * m.se * m.sims + m.value * m.value); e.w += m.sims * m.wins; e.alive += m.alive; } else at.set(k, { m, n: m.sims, sum: m.sims * m.value, sq: m.sims * (m.se * m.se * m.sims + m.value * m.value), w: m.sims * m.wins, alive: +m.alive }); }
-    const moves = [...at.values()].map(e => { const n = e.n || 1, v = e.n ? e.sum / n : e.m.value; return { ...e.m, value: v, se: Math.sqrt(Math.max(0, e.sq / n - v * v) / n), sims: e.n, wins: e.w / n, alive: 2 * e.alive >= list.length }; });
+    for (const r of list) for (const m of r.moves) { const k = m.a + ',' + m.b + ',' + m.tap, e = at.get(k); if (e) { e.n += m.sims; e.sum += m.sims * m.value; e.sq += m.sims * (m.se * m.se * m.sims + m.value * m.value); e.w += m.sims * m.wins; e.alive += m.alive; for (const [q, c] of m.then) e.then.set(q, (e.then.get(q) || 0) + c); } else at.set(k, { m, n: m.sims, sum: m.sims * m.value, sq: m.sims * (m.se * m.se * m.sims + m.value * m.value), w: m.sims * m.wins, alive: +m.alive, then: new Map(m.then) }); }
+    const moves = [...at.values()].map(e => { const n = e.n || 1, v = e.n ? e.sum / n : e.m.value; return { ...e.m, value: v, se: Math.sqrt(Math.max(0, e.sq / n - v * v) / n), sims: e.n, wins: e.w / n, alive: 2 * e.alive >= list.length, then: [...e.then] }; });
     moves.sort((x, y) => (y.alive - x.alive) || y.value - x.value); return { ...list[0], moves, rounds: list.reduce((a, r) => a + r.rounds, 0), ms: Math.max(...list.map(r => r.ms)) };
   }
+
+  // The move most likely to be best after this one, when it is the same in most of the simulated futures.
+  function followUp(m, share = 0.5) { let n = 0, top = null; for (const q of m.then || []) { n += q[1]; if (!top || q[1] > top[1]) top = q; } return top && n >= 12 && top[1] >= share * n ? { a: Math.floor(top[0] / 1000), b: top[0] % 1000, share: top[1] / n } : null; }
 
   const pieceName = p => p === BOMB ? 'color bomb' : ['', 'red', 'orange', 'yellow', 'green', 'blue', 'purple', 'unknown'][p & 7] + ['', ' striped candy', ' striped candy', ' wrapped candy', ' fish'][specOf(p)];
   function explain(m) {
@@ -370,6 +377,6 @@ const Engine = (() => {
   }
   const hasMatch = (s, opt = DEFAULTS) => findGroups(s, { ...opt, fishFromSquare: false }).length > 0;
 
-  return { EMPTY, UNKNOWN, BOMB, HOLE, T, PLAIN, SH, SV, WRAP, FISH, PRIMED, LOCK_NONE, LOCK_LICORICE, LOCK_MARM, DEFAULTS, candy, colorOf, specOf, isCandy, isSpecial, isBlocker, typeOf, layersOf, makeState, clone, parse, show, findGroups, legalMoves, play, solve, merge, greedy, sureValue, potential, options, explain, pieceName, sealed, hasMatch, rngFrom, remaining };
+  return { EMPTY, UNKNOWN, BOMB, HOLE, T, PLAIN, SH, SV, WRAP, FISH, PRIMED, LOCK_NONE, LOCK_LICORICE, LOCK_MARM, DEFAULTS, candy, colorOf, specOf, isCandy, isSpecial, isBlocker, typeOf, layersOf, makeState, clone, parse, show, findGroups, legalMoves, play, solve, merge, greedy, sureValue, potential, options, explain, followUp, pieceName, sealed, hasMatch, rngFrom, remaining };
 })();
 if (typeof module !== 'undefined') module.exports = Engine;

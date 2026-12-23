@@ -7,7 +7,7 @@ from PIL import Image
 D=sys.argv[1]; HO=sys.argv[sys.argv.index('--holdout')+1] if '--holdout' in sys.argv else None
 OUT=sys.argv[sys.argv.index('--out')+1] if '--out' in sys.argv else None
 rng=np.random.default_rng(int(os.environ.get("SEED",7))); N=14
-KIND=['hole','candy','bomb','F1','F2','F3','F4','F5','swirl','machine','chocolate','ingredient','ribbon','gum','jelly','bubbles','W1','W2','W3','W4']
+KIND=['hole','candy','bomb','F1','F2','F3','F4','F5','swirl','machine','chocolate','ingredient','ribbon','U2','jelly','bubbles','W1','W2','W3','W4','U1','U3']
 COL=['r','o','y','g','b','p']; SPEC=['','h','v','w','f']; LOCK=['none','licorice','marmalade','honey']
 def parse(l):
     if l=='.': return (0,-1,-1,0)
@@ -17,7 +17,7 @@ def parse(l):
     if l=='HN': return (8,-1,-1,3)
     if l=='F': return (5,-1,-1,lock)
     if l in KIND: return (KIND.index(l),-1,-1,lock)
-    k={'S':8,'BB':2,'GM':9,'CH':10,'IN':11,'RB':12,'GU':13,'JG':14,'BU':15}.get(l)
+    k={'S':8,'BB':2,'GM':9,'CH':10,'IN':11,'RB':12,'JG':14,'BU':15}.get(l)
     if k is not None: return (k,-1,-1,lock)
     return (1,COL.index(l[0]),SPEC.index(l[1:]),lock)
 def patch(im,x0,y0,pw,ph,jx=0,jy=0,z=1):   # must match Vision.patch

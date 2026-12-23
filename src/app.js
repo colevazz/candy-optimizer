@@ -4,7 +4,7 @@
   try { for (const k of Object.keys(localStorage)) if (k.startsWith('candyopt.')) localStorage.removeItem(k); } catch { /* storage is blocked, so there is nothing to clear */ }
   const video = $('video'), view = $('view'), full = document.createElement('canvas'), crop = document.createElement('canvas');
   const HEX = ['', '#e8262a', '#ff8a1c', '#ffd21a', '#2fb52f', '#2f7cf6', '#b13cf0'], NAMES = ['', 'red', 'orange', 'yellow', 'green', 'blue', 'purple'];
-  const APP = 11;
+  const APP = 12;
   const S = { source: null, image: null, grid: null, manual: false, cells: null, state: null, key: '', seen: 0, solved: '', result: null, pick: 0, marks: {}, busy: false, job: 0, lost: 0, odd: 0, lastFind: 0, moved: 0, show: false, drag: null, box: null, held: null, trouble: null, sum: 0, still: 0, asked: 0, prev: null, fishYes: 0, fishNo: 0, movesLeft: null, lessons: [] };
 
   let F = null; // the square being corrected
@@ -36,7 +36,7 @@
     const w = { ...E.DEFAULTS.weights }, g = prefs.goals.filter(k => k !== 'candy');
     if (prefs.goals.length || prefs.colors.length) for (const k of ['jelly', 'blocker', 'swirl', 'choc', 'ingredient']) w[k] *= g.includes(k) ? 1.8 : 0.45;
     if (prefs.goals.includes('candy')) w.candy = 1.6;
-    return { fishFromSquare: prefs.fish, tapSpecials: prefs.tap, orderColors: prefs.colors, goals: g, need: (S.head && S.head.need) || null, movesLeft: S.movesLeft || 0, weights: { ...w, orderColor: 4 }, timeMs: prefs.deep ? 2000 : 600, depth: 2 /* two won more simulated levels than one or three */ };
+    return { fishFromSquare: prefs.fish, tapSpecials: prefs.tap, orderColors: prefs.colors, goals: g, need: (S.head && S.head.need) || null, balls: (S.head && S.head.balls) || 0, movesLeft: S.movesLeft || 0, weights: { ...w, orderColor: 4 }, timeMs: prefs.deep ? 2000 : 600, depth: TEAM * (prefs.deep ? 2000 : 600) >= 1000 ? 3 : 2 /* with enough time to think, three moves did a little better than two in simulated endings; with little time, two did */ };
   }
   function applyPrefs() { Rec.event('settings', { by: 'player', ...structuredClone(prefs) }); stale(); if (S.source === 'image') analyse(); }
   function chips(box, items, isOn, onClick) {
@@ -49,7 +49,7 @@
   }
 
   // ---- goals and moves left, read from the top of the game ----
-  const head0 = () => ({ near: null, key: '', same: 0, applied: '', live: 0, miss: 0, last: -9e9, goals: [], moves: null, need: null, skipped: '', shown: '', since: performance.now() });
+  const head0 = () => ({ near: null, key: '', same: 0, applied: '', live: 0, miss: 0, last: -9e9, goals: [], moves: null, need: null, balls: 0, base: null, odd: 0, skipped: '', shown: '', since: performance.now() });
   const strip = document.createElement('canvas');
   let known = [];
   const asking = () => prefs.auto && S.head && S.head.live && S.head.applied !== S.head.skipped && S.head.applied.split(',').includes('?') && S.head.goals.find(g => !g.goal && !g.color);
@@ -64,14 +64,16 @@
     const goals = q.goals.map((o, i) => { 
       const was = h.goals.length === q.goals.length && H.differ(o.v, h.goals[i].v) < 14 && h.goals[i]; let k = H.goalOf(o.v, known); // `was`: the same picture a moment ago
       if (k.color && !k.named) { const d = was && was.color === k.color && was.checked ? 0 : H.likeness(q.im, q.panel, o.cx, S.cells, k.color); k.checked = d !== null; if (d > 23) k = { goal: null, color: 0, unlike: true }; }
-      return { ...(k.goal || k.color || k.unlike || !was ? k : /* a blurred moment keeps the last answer, a rejected colour doesn't */ { goal: was.goal, color: was.color, checked: was.checked }), v: o.v, box: o.box, count: o.count };
+      return { ...(k.goal || k.color || k.unlike || !was ? k : /* a blurred moment keeps the last answer, a rejected colour doesn't */ { goal: was.goal, color: was.checked || was.named ? was.color : 0 /* a guess never compared with the board doesn't stick */, checked: was.checked, named: was.named, balls: was.balls }), v: o.v, box: o.box, count: o.count };
     });
+    // A level's goals stay the same to its end. Pieces flying to the header can hide one for a moment: keep the goals while the moves tick on, unless the new picture lasts.
+    const set = goals.map(k => k.goal || k.color || '?').join(), going = h.applied && !h.applied.includes('?') && h.goals.length && h.goals.every(k => k.goal || k.checked || k.named) && q.moves !== null && h.base && q.moves <= h.base && q.moves >= h.base - 3; // `base`: the moves left when the goals last matched
+    if (S.source === 'live' && going && set !== h.applied && (!q.tidy || set.includes('?'))) { h.odd = h.odd || now; if (now - h.odd < (!q.tidy || (goals.length === h.goals.length && h.applied.split(',').every((k, i) => [k, '?'].includes(set.split(',')[i]))) ? 6000 : 1500)) { if (q.moves !== h.moves) { h.same = h.oddMoves === q.moves ? h.same + 1 : 0; h.oddMoves = q.moves; if (h.same) { h.moves = q.moves; setMoves(q.moves); } } h.live = now; return false; } } else { h.odd = 0; if (set === h.applied) h.base = q.moves; }
     const key = q.moves + '|' + goals.map(k => k.goal || k.color || '?').join(), many = goals.map(k => k.count).join(); h.same = key === h.key ? h.same + 1 : 0; h.key = key; h.steady = many === h.many; h.many = many;
     if (h.same < 1 && S.source === 'live') return false;
     h.goals = goals; h.live = now; let changed = false;
     if (q.moves !== null && q.moves !== h.moves) { const n = h.moves; h.moves = q.moves; if (S.movesLeft !== q.moves) { setMoves(q.moves); if (n === null || q.moves <= 3) changed = true; } } // the count only steers the last few moves
-    if (h.steady || S.source !== 'live') { const need = {}; for (const k of goals) if (k.goal) need[k.goal] = need[k.goal] === null || k.count === null ? null : (need[k.goal] || 0) + k.count; h.need = need; }
-    const set = goals.map(k => k.goal || k.color || '?').join();
+    if (h.steady || S.source !== 'live') { const need = {}; for (const k of goals) if (k.goal) need[k.goal] = need[k.goal] === null || k.count === null ? null : (need[k.goal] || 0) + k.count; h.need = need; h.balls = goals.reduce((n, k) => n + (k.balls && k.count || 0), 0); }
     if (set !== h.applied && (h.same > 1 || S.source !== 'live')) { h.applied = set; prefs.goals = [...new Set(goals.map(k => k.goal).filter(Boolean))]; prefs.colors = [...new Set(goals.map(k => k.color).filter(Boolean))]; goalUI(); changed = true; }
     headUI(q); return changed;
   }
@@ -143,12 +145,12 @@
       if (k.jelly !== undefined) { if (c.jelly === k.jellyWas) c.jelly = k.jelly; else if (V.rimVisible(c)) delete k.jelly; } 
       // Scenery inside the board, like a big present, changes its picture as it is unwrapped. A square that was a plain gap when the level began stays one unless it clearly holds a piece.
       if (S.bare && S.bare[i] && !S.ever[i] && !c.taught && !k.fix && (c.p !== E.HOLE ? c.conf < 0.93 : true)) { c.p = E.HOLE; c.lock = 0; c.jelly = 0; c.conf = 1; c.strange = false; }
-      if (c.p !== E.HOLE && c.conf > 0.7) S.ever[i] = 1;
+      if (c.p !== E.HOLE && c.conf > 0.7 && (S.source !== 'live' || (S.last && S.last[i] === c.p))) S.ever[i] = 1; // seen there twice in a row: a candy flying past a gap doesn't make it a square
       // a square that held something before is empty now, not a gap in the board
       st.p[i] = c.conf < 0.4 ? E.UNKNOWN : c.p === E.HOLE && S.ever[i] && !c.taught ? E.EMPTY : c.p;
       st.lock[i] = c.lock; st.jelly[i] = c.p === E.HOLE ? 0 : c.jelly; st.target[i] = k.target ? 1 : 0;
     });
-    S.state = st; return st.p.join() + '|' + st.lock.join('') + st.jelly.join('') + st.target.join('');
+    S.last = S.cells.map(c => c.p); S.state = st; return st.p.join() + '|' + st.lock.join('') + st.jelly.join('') + st.target.join('');
   }
   const pieces = () => S.cells.filter(c => c.p !== E.HOLE && c.conf > 0.6).length;
   const adopt = (g, manual) => { const fresh = !g || !S.grid || !S.ever || g.cols !== S.grid.cols || g.rows !== S.grid.rows; if (fresh) { if (S.ever && Object.keys(S.ever).length) S.level = { ever: S.ever, under: S.under, bare: S.bare }; S.ever = {}; S.under = 0; S.bare = null; } S.grid = g; S.manual = !!manual; S.marks = {}; if (S.head) { S.head.near = null; S.head.miss = 0; S.head.last = -9e9; } stale(); S.result = null; S.seen = 0; S.lost = 0; S.key = ''; if (!g) return; read(); // a popup may have hidden the board for a while: it’s still the same level
@@ -206,7 +208,7 @@
     else if (S.source === 'live' && !S.grid && S.lostAt) { head = 'Board covered'; why = 'I’ll carry on when it’s back.'; }
     else if (S.busy) head = 'Thinking…';
     else if (R && !R.moves.length) { head = 'No moves available'; why = 'The game should shuffle the board.'; }
-    else if (R) { const m = R.moves[S.pick]; head = say(m); why = E.explain(m); const n = R.moves[1]; if (!S.pick && n && n.alive && m.value - n.value < 1.5 * Math.hypot(m.se, n.se)) why += '. Nearly tied with the next move.'; else why += '.'; if (R.last && R.finish) why += ` Finishes the level in about ${Math.round(100 * m.wins)}% of tries from here.`; }
+    else if (R) { const m = R.moves[S.pick]; head = say(m); why = E.explain(m); const n = R.moves[1]; if (!S.pick && n && n.alive && m.value - n.value < 1.5 * Math.hypot(m.se, n.se)) why += '. Nearly tied with the next move.'; else why += '.'; const f = E.followUp(m); if (f && !(R.last && R.finish && R.depth < 2)) why += ` Likely next: ${say(f).replace('Row', 'row').replace(':', ',')}.`; if (R.last && R.finish) why += ` Finishes the level in about ${Math.round(100 * m.wins)}% of tries from here.`; }
     else if (S.grid && S.source) head = 'Watching the board';
     if (S.frozen && !S.trouble && S.source === 'live') why += ' (The shared picture hasn’t changed for a while. If your game has moved on, share it again.)';
     $('move').textContent = head; $('why').textContent = why; const show = R && R.moves.length > 1; $('otherbox').hidden = !show;
@@ -226,7 +228,7 @@
     ring(b, '#ff2f8e'); ring(a, '#ff2f8e'); if (a === b) return;
     const L = Math.hypot(bx - ax, by - ay); x.save(); x.translate(ax, ay); x.rotate(t); x.beginPath(); x.moveTo(-u * 0.12, -u * 0.1); x.lineTo(L - u * 0.12, -u * 0.1); x.lineTo(L - u * 0.12, -u * 0.27); x.lineTo(L + u * 0.27, 0); x.lineTo(L - u * 0.12, u * 0.27); x.lineTo(L - u * 0.12, u * 0.1); x.lineTo(-u * 0.12, u * 0.1); x.closePath(); x.lineJoin = 'round'; x.lineWidth = u * 0.14; x.strokeStyle = '#fff'; x.stroke(); x.fillStyle = '#ff2f8e'; x.fill(); x.restore();
   }
-  const tag = c => (c.p === E.HOLE ? '' : (c.lock === 1 ? '⛓' : c.lock === 2 ? '▣' : '') + (c.p === E.BOMB ? '✺' : c.p === E.UNKNOWN ? '?' : c.p < 64 ? ['', '≡', '|||', '▢', '><>'][E.specOf(c.p)] : { [E.T.FROST]: 'F' + E.layersOf(c.p), [E.T.SWIRL]: '@', [E.T.CHOC]: 'C', [E.T.INGR]: '↓', [E.T.GUM]: 'G', [E.T.TOFFEE]: 'T' + E.layersOf(c.p), [E.T.MACHINE]: 'M' }[E.typeOf(c.p)] || '#'));
+  const tag = c => (c.p === E.HOLE ? '' : (c.lock === 1 ? '⛓' : c.lock === 2 ? '▣' : '') + (c.p === E.BOMB ? '✺' : c.p === E.UNKNOWN ? '?' : c.p < 64 ? ['', '≡', '|||', '▢', '><>'][E.specOf(c.p)] : { [E.T.FROST]: 'F' + E.layersOf(c.p), [E.T.SWIRL]: '@', [E.T.CHOC]: 'C', [E.T.INGR]: '↓', [E.T.GUM]: 'G' + E.layersOf(c.p), [E.T.TOFFEE]: 'T' + E.layersOf(c.p), [E.T.MACHINE]: 'M' }[E.typeOf(c.p)] || '#'));
   function paint(cv, marks) {
     const x = cv.getContext('2d'); if (cv.width !== crop.width || cv.height !== crop.height) { cv.width = crop.width; cv.height = crop.height; } x.filter = S.whole ? 'grayscale(1)' : 'none'; x.drawImage(crop, 0, 0); x.filter = 'none'; const g = S.local, u = Math.min(g.pw, g.ph);
     if (marks) S.cells.forEach((c, i) => {
@@ -300,7 +302,7 @@
 
   // ---- correcting squares: a panel beside the board, so every square stays in reach; each choice applies at once ----
   const T = E.T;
-  const OTHER = [[E.BOMB, 'Color bomb'], [T.SWIRL + 1, 'Licorice swirl'], [T.INGR + 1, 'Dragon or ingredient'], ...[1, 2, 3, 4, 5].map(n => [T.FROST + n, 'Frosting ' + n]), [T.CHOC + 1, 'Chocolate'], [T.CHOC + 2, 'Dark chocolate'], ...[1, 2, 3, 4, 5].map(n => [T.TOFFEE + n, 'Toffee swirl ' + n]), [T.CAKE + 2, 'Cake bomb'], [T.GUM + 2, 'Bubblegum'], [T.SHELL + 3, 'Licorice shell'], [T.MACHINE + 1, 'Candy machine'], [T.OTHER + 1, 'Other blocker'], [E.HOLE, 'Not part of the board']];
+  const OTHER = [[E.BOMB, 'Color bomb'], [T.SWIRL + 1, 'Licorice swirl'], [T.INGR + 1, 'Dragon or ingredient'], ...[1, 2, 3, 4, 5].map(n => [T.FROST + n, 'Frosting ' + n]), [T.CHOC + 1, 'Chocolate'], [T.CHOC + 2, 'Dark chocolate'], ...[1, 2, 3, 4, 5].map(n => [T.TOFFEE + n, 'Toffee swirl ' + n]), [T.CAKE + 2, 'Cake bomb'], ...[1, 2, 3].map(n => [T.GUM + n, 'Bubblegum ' + n]), [T.SHELL + 3, 'Licorice shell'], [T.MACHINE + 1, 'Candy machine'], [T.OTHER + 1, 'Other blocker'], [E.HOLE, 'Not part of the board']];
   for (const [p, label] of OTHER) $('fother').add(new Option(label, p));
   const named = c => (c.p === E.EMPTY ? 'empty' : c.p === E.UNKNOWN ? 'not sure' : c.p < 64 ? E.pieceName(c.p) : (OTHER.find(o => o[0] === c.p) || [0, 'blocker'])[1].toLowerCase()) + (c.lock === 1 ? ' under a licorice lock' : c.lock ? ' in marmalade or honey' : '');
   function change(what) { Rec.event('fix', { square: F && F.i, ...what }); // what: any of p, lock, jelly, target

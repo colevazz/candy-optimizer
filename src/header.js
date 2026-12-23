@@ -88,6 +88,9 @@ const Header = (() => {
     return ds.flatMap(split);
   };
 
+  // A finished goal shows a green tick where its count was.
+  const ticked = (im, x0, x1, p) => blobs(im, x0 + 0.3 * (x1 - x0), p.t + 0.5 * U, x1 + 0.12 * U, p.b + 0.04 * U, (r, g, b) => g > 105 && g - r > 55 && g - b > 55).some(b => b.w > 0.24 * U && b.w < 0.5 * U && b.h > 0.2 * U && b.h < 0.45 * U && b.n < 0.62 * b.w * b.h);
+
   // One goal's picture as a board-sized 14x14 square: panel colour swapped for a board tile, and the count (bottom right) replaced by the mirrored left side.
   function icon(im, p, cx, side, tile = TILE) {
     const N = V.N, v = new Float32Array(N * N * 3), cy = p.t + 0.62 * U, s = side * U / N, K = 3;
@@ -115,7 +118,7 @@ const Header = (() => {
     let near = null, d = 12; for (const k of known) { const q = differ(v, k.v); if (q < d) { d = q; near = k; } } if (near) return { goal: near.goal, color: near.color || 0, named: true };
     const q = V.look(v), k = q.kind; if (q.sure[0] < 0.6 || k === 'hole') return { goal: null, color: 0 };
     if (k === 'candy') return { goal: null, color: q.sure[1] > 0.6 && (q.p < 8 || q.sure[2] < 0.8) ? q.p & 7 : 0 }; // plain candies are a colour to collect; specials have no setting
-    return { goal: { swirl: 'swirl', chocolate: 'choc', ingredient: 'ingredient', jelly: 'jelly' }[k] || (k === 'bomb' ? null : 'blocker'), color: 0 };
+    return { goal: { swirl: 'swirl', chocolate: 'choc', ingredient: 'ingredient', jelly: 'jelly' }[k] || (k === 'bomb' ? null : 'blocker'), color: 0, balls: k === 'bubbles' };
   }
 
   // A new kind of goal can share a candy's colour. Is this one drawn like that candy on the board? (How far off the closest one is; null when none is in sight.)
@@ -130,7 +133,8 @@ const Header = (() => {
     const cx = g.x + g.cols * g.pw / 2, up = near ? near.up : Math.min(9, g.y / g.pw), tall = near ? 2 : up; if (up < 1.5) return null;
     const im = lift(img, g.pw, cx - 4.7 * g.pw, g.y - up * g.pw, 6.9, tall), p = findPanel(im, 4.7 * U); if (!p) return null;
     const runs = icons(im, p), mid = (p.l + p.r) / 2, n = runs.length, off = n === 1 ? [0] : n === 2 ? [-0.61, 0.61] : n === 3 ? [-1.09, 0, 1.09] : runs.map(r => (r[0] - mid) / U + 0.4);
-    return { im, panel: p, moves: number(moveDigits(im, p)), goals: runs.map((r, k) => ({ cx: mid + off[k] * U, box: [Math.max(0, Math.round((r[0] + r[1]) / 2 - 0.5 * U)), p.t + Math.round(0.08 * U), U], v: icon(im, p, mid + off[k] * U, 0.92), count: number(countDigits(im, r[0] - 2, r[1] + 3, p)) })), up: up - p.t / U + 0.35 };
+    const tidy = runs.every((r, k) => Math.abs((r[0] + r[1]) / 2 - mid - off[k] * U) < 0.22 * U && r[1] - r[0] < 1.12 * U); // icons sit at fixed places: when one is hidden by something flying past, the rest don't line up
+    return { im, panel: p, tidy, moves: number(moveDigits(im, p)), goals: runs.map((r, k) => ({ cx: mid + off[k] * U, box: [Math.max(0, Math.round((r[0] + r[1]) / 2 - 0.5 * U)), p.t + Math.round(0.08 * U), U], v: icon(im, p, mid + off[k] * U, 0.92), count: number(countDigits(im, r[0] - 2, r[1] + 3, p)) ?? (ticked(im, r[0], r[1], p) ? 0 : null) })), up: up - p.t / U + 0.35 };
   }
   return { U, DW, DH, blobs, split, navy, lift, findPanel, moveDigits, countDigits, icons, icon, shape, digit, load, goalOf, differ, likeness, read };
 })();

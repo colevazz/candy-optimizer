@@ -43,3 +43,7 @@ test('a present that changes its picture does not start a new level while the co
   const s = snap(deal(4)), box = (v, m) => { const u = { ...s, p: [...s.p], movesLeft: m }; for (const r of [1, 2, 3]) for (const c of [0, 1]) u.p[r * s.cols + c] = v; return u; };
   assert.equal(R.follow(box(E.HOLE, 19), box(3, 18)).step, 'next'); assert.equal(R.follow(box(E.HOLE, 19), box(3, 18), true).step, 'new', 'out of sight in between'); assert.equal(R.follow(box(E.HOLE, 3), box(3, 25)).step, 'new');
 });
+test('a level that moves on to its next screen stays one level', () => {
+  const s = snap(deal(4)), next = { ...E.makeState(3, 5), movesLeft: 15 }; next.p.fill(1); const t = { ...s, movesLeft: 15 };
+  assert.equal(R.follow(t, next).step, 'next'); assert.equal(R.follow(t, { ...next, movesLeft: 14 }).step, 'next'); assert.equal(R.follow(t, next, true).step, 'new'); assert.equal(R.follow(t, { ...next, movesLeft: 24 }).step, 'new');
+});

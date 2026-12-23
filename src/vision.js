@@ -193,7 +193,7 @@ const Vision = (() => {
     return res;
   }
   // -> {p, lock, conf} using the engine's piece codes
-  const KIND = { hole: 255, bomb: 56, F1: 65, F2: 66, F3: 67, F4: 68, F5: 69, swirl: 73, machine: 113, chocolate: 81, ingredient: 121, ribbon: 67, gum: 138, bubbles: 113, jelly: 255, W1: 89, W2: 90, W3: 91, W4: 92 }, COLOR = { r: 1, o: 2, y: 3, g: 4, b: 5, p: 6 };
+  const KIND = { hole: 255, bomb: 56, F1: 65, F2: 66, F3: 67, F4: 68, F5: 69, swirl: 73, machine: 113, chocolate: 81, ingredient: 121, ribbon: 67, gum: 138, U1: 137, U2: 138, U3: 139, bubbles: 113, jelly: 255, W1: 89, W2: 90, W3: 91, W4: 92 }, COLOR = { r: 1, o: 2, y: 3, g: 4, b: 5, p: 6 };
   function decode(res) { // `kind` also names two pictures that only appear as goals: jelly, and bubbles from a machine
     const [k, c, sp, l] = res, kind = net.kinds[k[0]]; let p = KIND[kind], conf = k[1];
     if (kind === 'candy') { p = sp[0] * 8 + COLOR[net.colors[c[0]]]; conf = Math.min(conf, c[1], sp[1]); }

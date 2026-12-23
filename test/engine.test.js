@@ -61,3 +61,14 @@ test('marmalade over bubblegum takes a hit of its own first', () => {
   const s = E.parse('r r b r\nmU2 g b g\nb g r g'), m = E.legalMoves(s, E.options(s)).find(m => m.a === 2 && m.b === 3); assert.ok(m);
   E.play(s, m, E.options(s), E.rngFrom(1), () => E.UNKNOWN); assert.equal(s.lock[4], 0); assert.equal(E.layersOf(s.p[4]), 2);
 });
+test('gumball machines share one counter and leave together when it runs out', () => {
+  const T = 'M r b r\nb g r g\nM g b g', m = s => E.legalMoves(s, E.options(s)).find(m => m.a === 2 && m.b === 6), run = balls => { const s = E.parse(T); s.balls = balls; E.play(s, m(s), E.options(s), E.rngFrom(1), () => E.UNKNOWN); return s; };
+  const a = run(5); assert.equal(a.balls, 4, 'one machine touched'); assert.equal(E.show(a).split('M').length - 1, 2);
+  const b = run(1); assert.equal(b.balls, 0); assert.ok(!E.show(b).includes('M'), 'both gone');
+  const c = run(0); assert.equal(E.show(c).split('M').length - 1, 2, 'no counter: they stay'); 
+  const s = E.parse(T); s.balls = 3; assert.equal(E.remaining(s, ['blocker']), 2); s.balls = 0; assert.equal(E.remaining(s, ['blocker']), 0);
+});
+test('the follow-up move is only named when most futures agree on it', () => {
+  assert.deepEqual(E.followUp({ then: [[4005, 30], [9010, 10]] }), { a: 4, b: 5, share: 0.75 }); assert.equal(E.followUp({ then: [[4005, 10], [9010, 11], [1002, 9]] }), null); assert.equal(E.followUp({ then: [[4005, 3]] }), null); assert.equal(E.followUp({}), null);
+  const r = E.solve(E.parse('r o y g b\no r g y p\nr y r o g\ng b o y b\np g b o r'), { rounds: 16, depth: 2 }), n = r.moves[0]; assert.ok(n.then.reduce((q, x) => q + x[1], 0) <= n.sims);
+});
