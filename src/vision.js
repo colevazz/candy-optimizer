@@ -137,14 +137,16 @@ const Vision = (() => {
 
   // Grow the grid over rows/columns that hold only blockers. classify(img,grid,r,c) -> true if the cell is part of a board.
   function extendGrid(img, g, isPiece) {
-    g = { ...g };
+    g = { ...g }; let last = -1;
+    // A board can end in a point: one square, sure of itself, in the middle of the row below, touching the piece above it.
+    const tip = side => side === 'B' && count(side, 1) === 1 && 2 * last === g.cols - 1 && g.cols >= 5 && (r => looksPlayable(img, g, r, last, 0.95) && looksPlayable(img, g, r - 1, last))(g.rows);
     // How many board pieces lie on the line `far` cells beyond an edge.
     const count = (side, far) => {
-      let hit = 0; const vert = side === 'T' || side === 'B', n = vert ? g.cols : g.rows;
+      let hit = 0; last = -1; const vert = side === 'T' || side === 'B', n = vert ? g.cols : g.rows;
       for (let k = 0; k < n; k++) {
         const r = side === 'T' ? -far : side === 'B' ? g.rows - 1 + far : k, c = side === 'L' ? -far : side === 'R' ? g.cols - 1 + far : k, x = g.x + c * g.pw, y = g.y + r * g.ph;
         if (x < -0.1 * g.pw || y < -0.1 * g.ph || x + g.pw > img.width + 0.1 * g.pw || y + g.ph > img.height + 0.1 * g.ph) continue;
-        if (isPiece(img, g, r, c)) hit++;
+        if (isPiece(img, g, r, c)) { hit++; last = k; }
       }
       return hit;
     };
@@ -153,7 +155,7 @@ const Vision = (() => {
       grew = false;
       for (const side of ['T', 'B', 'L', 'R']) {
         const size = side === 'T' || side === 'B' ? g.rows : g.cols;
-        if (size < 11 && count(side, 1) >= 2) { grow(side, 1); grew = true; }
+        if (size < 11 && (count(side, 1) >= 2 || tip(side))) { grow(side, 1); grew = true; }
         else if (size < 10 && count(side, 2) >= 4) { grow(side, 2); grew = true; } // detached strip or island
       }
     }

@@ -47,3 +47,8 @@ test('a level that moves on to its next screen stays one level', () => {
   const s = snap(deal(4)), next = { ...E.makeState(3, 5), movesLeft: 15 }; next.p.fill(1); const t = { ...s, movesLeft: 15 };
   assert.equal(R.follow(t, next).step, 'next'); assert.equal(R.follow(t, { ...next, movesLeft: 14 }).step, 'next'); assert.equal(R.follow(t, next, true).step, 'new'); assert.equal(R.follow(t, { ...next, movesLeft: 24 }).step, 'new');
 });
+test('extra moves bought after running out carry the same level on', () => {
+  const s = E.makeState(3, 4); s.p.fill(1); s.p[0] = E.T.FROST + 3; s.p[5] = E.T.FROST + 1; const a = { ...snap(s), movesLeft: 1 }, left = { ...a, p: [...a.p], movesLeft: 50 }; left.p[5] = 2;
+  assert.equal(R.follow(a, left, true).step, 'next'); const again = { ...a, p: [...a.p], movesLeft: 19 }; again.p[3] = E.T.FROST + 2; assert.equal(R.follow(a, again, true).step, 'new', 'a new try has everything back');
+  assert.equal(R.follow({ ...a, movesLeft: 9 }, { ...left, movesLeft: 25 }, true).step, 'new', 'moves are only bought at the end');
+});

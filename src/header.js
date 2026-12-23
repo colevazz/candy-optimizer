@@ -115,7 +115,7 @@ const Header = (() => {
   function differ(a, b) { const N = V.N; let d = 0, n = 0; for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) if (j < 8 || i < 4) for (let c = 0; c < 3; c++) { const k = (j * N + i) * 3 + c; d += Math.abs(a[k] - b[k]); n++; } return d / n; }
   // Which setting a goal's picture stands for. `known` holds pictures the player has named before.
   function goalOf(v, known = []) {
-    let near = null, d = 12; for (const k of known) { const q = differ(v, k.v); if (q < d) { d = q; near = k; } } if (near) return { goal: near.goal, color: near.color || 0, named: true };
+    let near = null, d = 18; for (const k of known) { const q = differ(v, k.v); if (q < d) { d = q; near = k; } } if (near) return { goal: near.goal, color: near.color || 0, named: true };
     const q = V.look(v), k = q.kind; if (q.sure[0] < 0.6 || k === 'hole') return { goal: null, color: 0 };
     if (k === 'candy') return { goal: null, color: q.sure[1] > 0.6 && (q.p < 8 || q.sure[2] < 0.8) ? q.p & 7 : 0 }; // plain candies are a colour to collect; specials have no setting
     return { goal: { swirl: 'swirl', chocolate: 'choc', ingredient: 'ingredient', jelly: 'jelly' }[k] || (k === 'bomb' ? null : 'blocker'), color: 0, balls: k === 'bubbles' };

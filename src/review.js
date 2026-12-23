@@ -36,9 +36,17 @@ const Review = (() => {
     return !away || same >= 0.55 * all;
   }
 
+  // Extra moves were bought after running out: the counter jumps up, but what is left to clear is where it was, and no more of it. (A new try starts with everything back.)
+  function carriesOn(a, b) {
+    if (a.rows !== b.rows || a.cols !== b.cols || !(a.movesLeft <= 3)) return false; let was = 0, now = 0;
+    for (let i = 0; i < a.p.length; i++) { const n = t => (t.lock[i] ? 1 : 0) + (t.p[i] >= 64 && t.p[i] < 255 && E.typeOf(t.p[i]) !== E.T.INGR && E.typeOf(t.p[i]) !== E.T.SWIRL ? E.layersOf(t.p[i]) : 0) + t.jelly[i], x = n(a), y = n(b); if (y > x) return false; was += x; now += y; }
+    return now > 0 && was > 0;
+  }
+
   // How board t follows board a: 'same' turn, a 'next' turn, or a 'new' level. `fish`: 1 or -1 when the move showed whether 2x2 squares make a fish.
   function follow(a, t, away) {
     const counting = a && !away && a.movesLeft && t.movesLeft && t.movesLeft <= a.movesLeft && t.movesLeft >= a.movesLeft - 2; // the game's counter ticks on: the same level, even if a present changed its picture or the game moved on to the level's next screen
+    if (a && a.movesLeft !== null && t.movesLeft > a.movesLeft && carriesOn(a, t)) return { step: 'next', fish: 0 };
     if (!a || (a.movesLeft && t.movesLeft > a.movesLeft + 6 /* more than any +5 booster: a new try */) || !(counting || sameGame(a, t, away))) return { step: 'new', fish: 0 };
     if (a.rows !== t.rows || a.cols !== t.cols) return { step: 'next', fish: 0 };
     let diff = 0; for (let i = 0; i < t.p.length; i++) diff += t.p[i] !== a.p[i] || t.lock[i] !== a.lock[i]; const m = diff ? identify(a, t) : null;
@@ -46,6 +54,6 @@ const Review = (() => {
   }
   // one odd reading shouldn't decide it: ask for three signs, and five to one
   const fishRule = (yes, no) => (yes > 2 && yes >= 5 * no ? true : no > 2 && no >= 5 * yes ? false : null);
-  return { identify, sameGame, follow, fishRule };
+  return { identify, sameGame, carriesOn, follow, fishRule };
 })();
 if (typeof module !== 'undefined') module.exports = Review;

@@ -32,6 +32,8 @@ for n,t in truth.items():
         for c,l in enumerate(row):
             if l!='?': cells.append((grp,n,q['x']+c*q['pw'],q['y']+r*q['ph'],q['pw'],q['ph'],parse(l),l))
     if n=='live_gift': cells+=[(grp,n,q['x']+(6+a%3)*q['pw'],q['y']+(4+a//3)*q['ph'],q['pw'],q['ph'],(0,-1,-1,0),'.') for a in range(9) for _ in range(14)]  # the gift box: one picture spread over nine squares
+    for c in [c for c in cells if c[1]==n and c[7]=='.']:  # gaps that show art, not plain background, are the hard ones: see them more often
+        if np.abs(np.diff(patch(im,*c[2:6]).mean(2),axis=0)).mean()>9: cells+=[c]*6
     for _ in range(60):  # scenery and buttons outside the board count as "not a cell"
         x=rng.uniform(0,im.shape[1]-q['pw']);y=rng.uniform(0,im.shape[0]-q['ph'])
         if x+q['pw']<q['x']-10 or x>q['x']+q['cols']*q['pw']+10 or y+q['ph']<q['y']-.6*q['ph'] or y>q['y']+q['rows']*q['ph']+.3*q['ph']: bgs.append((grp,n,x,y,q['pw'],q['ph'],(0,-1,-1,0),'.'))

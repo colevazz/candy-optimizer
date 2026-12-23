@@ -4,8 +4,8 @@
   try { for (const k of Object.keys(localStorage)) if (k.startsWith('candyopt.')) localStorage.removeItem(k); } catch { /* storage is blocked, so there is nothing to clear */ }
   const video = $('video'), view = $('view'), full = document.createElement('canvas'), crop = document.createElement('canvas');
   const HEX = ['', '#e8262a', '#ff8a1c', '#ffd21a', '#2fb52f', '#2f7cf6', '#b13cf0'], NAMES = ['', 'red', 'orange', 'yellow', 'green', 'blue', 'purple'];
-  const APP = 12;
-  const S = { source: null, image: null, grid: null, manual: false, cells: null, state: null, key: '', seen: 0, solved: '', result: null, pick: 0, marks: {}, busy: false, job: 0, lost: 0, odd: 0, lastFind: 0, moved: 0, show: false, drag: null, box: null, held: null, trouble: null, sum: 0, still: 0, asked: 0, prev: null, fishYes: 0, fishNo: 0, movesLeft: null, lessons: [] };
+  const APP = 13;
+  const S = { source: null, image: null, grid: null, manual: false, cells: null, state: null, key: '', seen: 0, solved: '', result: null, pick: 0, marks: {}, busy: false, job: 0, lost: 0, odd: 0, lastFind: 0, first: 0, was: null, moved: 0, show: false, drag: null, box: null, held: null, trouble: null, sum: 0, still: 0, asked: 0, prev: null, fishYes: 0, fishNo: 0, movesLeft: null, lessons: [] };
 
   let F = null; // the square being corrected
   const stale = () => { S.solved = ''; S.job++; S.held = null; }; // forget the current advice and cancel any answer still on its way
@@ -59,7 +59,7 @@
     const x0 = Math.floor(g.x + g.cols * g.pw / 2 - 4.8 * g.pw), y0 = Math.max(0, Math.floor(g.y - (up + 0.1) * g.pw)), w = Math.ceil(7.1 * g.pw), t = Math.ceil(Math.min(g.y - y0, (h.near ? 2.2 : 99) * g.pw)); if (t < 20) return false;
     if (strip.width !== w || strip.height !== t) { strip.width = w; strip.height = t; } const x = strip.getContext('2d', { willReadFrequently: true }); x.fillStyle = '#000'; x.fillRect(0, 0, w, t); x.drawImage(src(), x0, y0, w, t, 0, 0, w, t);
     const q = H.read(x.getImageData(0, 0, w, t), { ...g, x: g.x - x0, y: g.y - y0 }, h.near);
-    if (!q || !q.goals.length || (!h.live && q.moves === null)) { if (++h.miss > 4) { h.near = null; h.same = 0; } return false; } // a popup, a flying candy, or not the game’s strip
+    if (!q || !q.goals.length || (!h.live && q.moves === null)) { if (++h.miss > 4) { h.near = null; h.same = 0; h.odd = 0; } return false; } // a popup, a flying candy, or not the game’s strip
     h.miss = 0; h.near = { up: q.up };
     const goals = q.goals.map((o, i) => { 
       const was = h.goals.length === q.goals.length && H.differ(o.v, h.goals[i].v) < 14 && h.goals[i]; let k = H.goalOf(o.v, known); // `was`: the same picture a moment ago
@@ -67,8 +67,9 @@
       return { ...(k.goal || k.color || k.unlike || !was ? k : /* a blurred moment keeps the last answer, a rejected colour doesn't */ { goal: was.goal, color: was.checked || was.named ? was.color : 0 /* a guess never compared with the board doesn't stick */, checked: was.checked, named: was.named, balls: was.balls }), v: o.v, box: o.box, count: o.count };
     });
     // A level's goals stay the same to its end. Pieces flying to the header can hide one for a moment: keep the goals while the moves tick on, unless the new picture lasts.
-    const set = goals.map(k => k.goal || k.color || '?').join(), going = h.applied && !h.applied.includes('?') && h.goals.length && h.goals.every(k => k.goal || k.checked || k.named) && q.moves !== null && h.base && q.moves <= h.base && q.moves >= h.base - 3; // `base`: the moves left when the goals last matched
-    if (S.source === 'live' && going && set !== h.applied && (!q.tidy || set.includes('?'))) { h.odd = h.odd || now; if (now - h.odd < (!q.tidy || (goals.length === h.goals.length && h.applied.split(',').every((k, i) => [k, '?'].includes(set.split(',')[i]))) ? 6000 : 1500)) { if (q.moves !== h.moves) { h.same = h.oddMoves === q.moves ? h.same + 1 : 0; h.oddMoves = q.moves; if (h.same) { h.moves = q.moves; setMoves(q.moves); } } h.live = now; return false; } } else { h.odd = 0; if (set === h.applied) h.base = q.moves; }
+    const dim = q.moves === null /* the counter can't be read: a banner still covers part of the strip */, set = goals.map(k => k.goal || k.color || '?').join(), going = h.applied && !h.applied.includes('?') && h.goals.length && h.goals.every(k => k.goal || k.checked || k.named) && h.base && (dim || (q.moves <= h.base && q.moves >= h.base - 3)); // `base`: the moves left when the goals last matched
+    const lower = goals.length === h.goals.length && !dim && q.moves < h.base && goals.every((k, i) => k.count !== null && h.goals[i].count !== null && k.count <= h.goals[i].count); // fewer moves and no more left to do: the same level, whatever the picture looks like
+    if (S.source === 'live' && going && set !== h.applied && (!q.tidy || dim || lower || set.includes('?'))) { h.odd = h.odd || now; if (now - h.odd < (!q.tidy || dim || lower || (goals.length === h.goals.length && h.applied.split(',').every((k, i) => [k, '?'].includes(set.split(',')[i]))) ? 6000 : 1500)) { if (!dim && q.moves !== h.moves) { h.same = h.oddMoves === q.moves ? h.same + 1 : 0; h.oddMoves = q.moves; if (h.same) { h.moves = q.moves; setMoves(q.moves); } } h.live = now; return false; } } else { h.odd = 0; if (set === h.applied && !dim) h.base = q.moves; }
     const key = q.moves + '|' + goals.map(k => k.goal || k.color || '?').join(), many = goals.map(k => k.count).join(); h.same = key === h.key ? h.same + 1 : 0; h.key = key; h.steady = many === h.many; h.many = many;
     if (h.same < 1 && S.source === 'live') return false;
     h.goals = goals; h.live = now; let changed = false;
@@ -86,7 +87,7 @@
     $('autorow').replaceChildren(...row);
   }
   function teachGoal(list, k) { // a press while asking names the goal instead of switching the button
-    const g = asking(), colour = list === prefs.colors; known = known.filter(o => H.differ(o.v, g.v) > 12); known.push({ v: [...g.v].map(Math.round), goal: colour ? null : k, color: colour ? k : 0 }); if (known.length > 40) known.shift();
+    const g = asking(), colour = list === prefs.colors; known = known.filter(o => H.differ(o.v, g.v) > 18); known.push({ v: [...g.v].map(Math.round), goal: colour ? null : k, color: colour ? k : 0 }); if (known.length > 40) known.shift();
     S.head.applied = ''; S.head.key = ''; if (!list.includes(k)) list.push(k); stale(); if (S.source === 'image') analyse(); else lookUp();
   }
   $('autoskip').onclick = () => { S.head.skipped = S.head.applied; S.head.shown = ''; $('autosay').textContent = 'Read from the top of your game:'; $('autoskip').hidden = true; };
@@ -117,16 +118,22 @@
     const frozen = now - S.still > 20000; if (frozen !== S.frozen) { S.frozen = frozen; render(); } // the advice stays: the player may just be thinking
   }
   function stop() { if (video.srcObject) for (const t of video.srcObject.getTracks()) t.stop(); video.srcObject = null; if (S.source === 'live') { S.source = null; S.result = null; S.head = null; headUI(); $('stop').hidden = $('again').hidden = true; $('share').hidden = false; render(); } }
-  function begin(kind) { Object.assign(S, { trouble: null, frozen: false, muted: 0, sum: 0, still: performance.now(), lostAt: 0, source: kind, whole: false, grid: null, manual: false, cells: null, state: null, key: '', seen: 0, solved: '', result: null, marks: {}, lost: 0, odd: 0, lastFind: 0, moved: 0, box: null, phone: null, shots: 0, lastShot: 0 }); S.away = true; S.head = null; stale(); headUI(); $('welcome').hidden = true; view.hidden = false; $('tools').hidden = false; $('stop').hidden = $('again').hidden = kind !== 'live'; $('share').hidden = kind === 'live'; $('pop').hidden = !('documentPictureInPicture' in window); }
+  function begin(kind) { Object.assign(S, { trouble: null, frozen: false, muted: 0, sum: 0, still: performance.now(), lostAt: 0, source: kind, whole: false, grid: null, manual: false, cells: null, state: null, key: '', seen: 0, solved: '', result: null, marks: {}, lost: 0, odd: 0, lastFind: 0, first: 0, was: null, moved: 0, box: null, phone: null, shots: 0, lastShot: 0 }); S.away = true; S.head = null; stale(); headUI(); $('welcome').hidden = true; view.hidden = false; $('tools').hidden = false; $('stop').hidden = $('again').hidden = kind !== 'live'; $('share').hidden = kind === 'live'; $('pop').hidden = !('documentPictureInPicture' in window); }
   async function openImage(file) { if (!file) return; let bmp; try { bmp = await createImageBitmap(file); } catch { return status('That file isn’t an image I can read.', true); } stop(); S.image = bmp; begin('image'); analyse(); }
   const src = () => (S.source === 'live' ? video : S.image), size = () => (S.source === 'live' ? [video.videoWidth, video.videoHeight] : [S.image.width, S.image.height]);
 
   // ---- reading ----
-  function find() { // detection runs on a reduced copy, then scales back up
+  function find(sight) { // detection runs on a reduced copy, then scales back up
     const [w, h] = size(); if (!w) return null; const k = Math.min(2, 1500 / Math.max(w, h)); /* a mirrored phone is small, so enlarge it */ full.width = Math.round(w * k); full.height = Math.round(h * k);
     const x = full.getContext('2d', { willReadFrequently: true }); x.drawImage(src(), 0, 0, full.width, full.height);
-    const g = V.findBoard(x.getImageData(0, 0, full.width, full.height)); if (!g) return null;
-    const kx = w / full.width, ky = h / full.height; return { ...g, x: g.x * kx, y: g.y * ky, pw: g.pw * kx, ph: g.ph * ky };
+    const im = x.getImageData(0, 0, full.width, full.height), g = V.findBoard(im); if (!g) return null;
+    const kx = w / full.width, ky = h / full.height, b = { ...g, x: g.x * kx, y: g.y * ky, pw: g.pw * kx, ph: g.ph * ky }; return sight && early(b, im, g) ? null : b;
+  }
+  // A board that just came into sight may still be flying in, or half under a popup. Give it up to 2.5 seconds to become clear and whole.
+  function early(b, im, g) {
+    const now = performance.now(), o = S.was, some = o && b.rows * b.cols < o.rows * o.cols && Math.abs(b.pw / o.pw - 1) < 0.04 && b.x > o.x - 0.3 * o.pw && b.y > o.y - 0.3 * o.ph && b.x + b.cols * b.pw < o.x + (o.cols + 0.3) * o.pw && b.y + b.rows * b.ph < o.y + (o.rows + 0.3) * o.ph;
+    if (!some) { const c = V.readBoard(im, g, S.lessons).filter(c => c.p !== E.HOLE); if (c.filter(c => c.conf < 0.5).length <= 0.4 * c.length) return false; }
+    S.first = S.first || now; return now - S.first < 2500;
   }
   function moving(d) { let q = 0; for (let i = 0; i < d.length; i += 332) q = (q * 31 + d[i]) | 0; if (q !== S.sum) { S.sum = q; S.still = performance.now(); } } // notes when the picture last changed
   function read() {
@@ -166,11 +173,11 @@
     if (S.box || !video.videoWidth) { if (S.box) draw(); return; }
     const now = performance.now();
     if (S.phone && S.lost > 3 && Rec.on) { const k = S.shots; if (k < 4 && now - S.lastShot > [0, 1500, 3000, 5000][k]) { S.shots++; S.lastShot = now; Rec.phone('covered', video, S.phone); } } // popups say how a level ended
-    if (!S.grid) { if (now - S.lastFind > 700) { S.lastFind = now; const g = find(); if (g) back(g); else { moving(full.getContext('2d').getImageData(0, 0, full.width, full.height).data); if (now - S.lostAt > 10000) status('I can’t see a board yet. Make sure a level is open and the game window isn’t minimized.'); draw(); } } if (!S.grid) return; }
+    if (!S.grid) { if (now - S.lastFind > 700) { S.lastFind = now; const g = find(true); if (g) { S.first = 0; back(g); } else { moving(full.getContext('2d').getImageData(0, 0, full.width, full.height).data); if (now - S.lostAt > 10000) status('I can’t see a board yet. Make sure a level is open and the game window isn’t minimized.'); draw(); } } if (!S.grid) return; }
     const key = read(); S.seen = key === S.key ? S.seen + 1 : 0; S.key = key;
     // the board is gone or has moved: look again
     S.lost = pieces() < S.full * 0.55 ? S.lost + 1 : 0; if (S.lost === 4) { S.phone = phoneArea(); S.shots = 0; } if (S.lost > 4) S.away = true;
-    if (S.lost > 6) { if (!S.manual) { const keep = { held: S.held, marks: S.marks }; S.grid = null; S.result = null; stale(); S.kept = keep; S.lostAt = now; S.lastFind = now - 400; status('Something is covering the board. I’ll carry on when it’s back.'); render(); return; } status('The board looks covered.', true); }
+    if (S.lost > 6) { if (!S.manual) { const keep = { held: S.held, marks: S.marks }; S.was = S.grid; S.first = 0; S.grid = null; S.result = null; stale(); S.kept = keep; S.lostAt = now; S.lastFind = now - 400; status('Something is covering the board. I’ll carry on when it’s back.'); render(); return; } status('The board looks covered.', true); }
     if (!S.manual && now - S.lastFind > 2500 && S.seen > 2) {
       S.lastFind = now; const g = find(), o = S.grid;
       if (g && (Math.abs(g.x - o.x) > 0.12 * o.pw || Math.abs(g.y - o.y) > 0.12 * o.ph || Math.abs(g.pw / o.pw - 1) > 0.03 || g.cols !== o.cols || g.rows !== o.rows)) { if (++S.moved > 1) { S.moved = 0; adopt(g); return; } } else S.moved = 0;
