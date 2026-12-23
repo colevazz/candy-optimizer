@@ -38,3 +38,8 @@ test('nothing is stored or sent, and only the recorder takes pictures', () => {
   for (const w of ['setItem', 'indexedDB', 'sessionStorage', 'document.cookie', 'caches.', 'fetch(', 'XMLHttpRequest', 'sendBeacon', 'WebSocket', 'MediaRecorder']) assert.ok(!all.includes(w), w);
   assert.ok(!/toDataURL|toBlob/.test(rest));
 });
+
+test('a present that changes its picture does not start a new level while the counter ticks on', () => {
+  const s = snap(deal(4)), box = (v, m) => { const u = { ...s, p: [...s.p], movesLeft: m }; for (const r of [1, 2, 3]) for (const c of [0, 1]) u.p[r * s.cols + c] = v; return u; };
+  assert.equal(R.follow(box(E.HOLE, 19), box(3, 18)).step, 'next'); assert.equal(R.follow(box(E.HOLE, 19), box(3, 18), true).step, 'new', 'out of sight in between'); assert.equal(R.follow(box(E.HOLE, 3), box(3, 25)).step, 'new');
+});

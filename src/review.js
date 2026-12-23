@@ -38,7 +38,8 @@ const Review = (() => {
 
   // How board t follows board a: 'same' turn, a 'next' turn, or a 'new' level. `fish`: 1 or -1 when the move showed whether 2x2 squares make a fish.
   function follow(a, t, away) {
-    if (!a || (a.movesLeft && t.movesLeft > a.movesLeft + 6 /* more than any +5 booster: a new try */) || !sameGame(a, t, away)) return { step: 'new', fish: 0 };
+    const counting = a && !away && a.rows === t.rows && a.cols === t.cols && a.movesLeft && t.movesLeft && t.movesLeft <= a.movesLeft && t.movesLeft >= a.movesLeft - 2; // the game's counter ticks on: the same level, even if a present on the board changed its picture
+    if (!a || (a.movesLeft && t.movesLeft > a.movesLeft + 6 /* more than any +5 booster: a new try */) || !(counting || sameGame(a, t, away))) return { step: 'new', fish: 0 };
     let diff = 0; for (let i = 0; i < t.p.length; i++) diff += t.p[i] !== a.p[i] || t.lock[i] !== a.lock[i]; const m = diff ? identify(a, t) : null;
     return diff <= 3 && !m && !(diff && a.movesLeft && t.movesLeft === a.movesLeft - 1 /* the game counted a move */) ? { step: 'same', fish: 0 } : { step: 'next', fish: m ? m.fish : 0 };
   }

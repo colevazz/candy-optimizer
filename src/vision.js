@@ -189,10 +189,11 @@ const Vision = (() => {
     const x = new Float32Array(p.length); for (let i = 0; i < p.length; i++) x[i] = p[i] / 127.5 - 1;
     const L = net.L, o = dense(dense(dense(x, L[0], L[1], true), L[2], L[3], true), L[4], L[5], false), res = []; let s = 0;
     for (const k of net.heads) { let mx = -Infinity, at = 0, z = 0; for (let i = 0; i < k; i++) if (o[s + i] > mx) { mx = o[s + i]; at = i; } for (let i = 0; i < k; i++) z += Math.exp(o[s + i] - mx); res.push([at, 1 / z]); s += k; }
+    const g = net.locks, w = s - g.length, top = res[res.length - 1]; if (top[0] >= 2) { let z = 0, y = 0; for (let i = 0; i < g.length; i++) { const e = Math.exp(o[w + i]); z += e; if (i >= 2) y += e; } top[1] = y / z; } // marmalade and honey work the same here, so doubt between those two is no doubt
     return res;
   }
   // -> {p, lock, conf} using the engine's piece codes
-  const KIND = { hole: 255, bomb: 56, F1: 65, F2: 66, F3: 67, F4: 68, F5: 69, swirl: 73, machine: 113, chocolate: 81, ingredient: 121, ribbon: 66, gum: 138, bubbles: 113, jelly: 255, W1: 89, W2: 90, W3: 91, W4: 92 }, COLOR = { r: 1, o: 2, y: 3, g: 4, b: 5, p: 6 };
+  const KIND = { hole: 255, bomb: 56, F1: 65, F2: 66, F3: 67, F4: 68, F5: 69, swirl: 73, machine: 113, chocolate: 81, ingredient: 121, ribbon: 67, gum: 138, bubbles: 113, jelly: 255, W1: 89, W2: 90, W3: 91, W4: 92 }, COLOR = { r: 1, o: 2, y: 3, g: 4, b: 5, p: 6 };
   function decode(res) { // `kind` also names two pictures that only appear as goals: jelly, and bubbles from a machine
     const [k, c, sp, l] = res, kind = net.kinds[k[0]]; let p = KIND[kind], conf = k[1];
     if (kind === 'candy') { p = sp[0] * 8 + COLOR[net.colors[c[0]]]; conf = Math.min(conf, c[1], sp[1]); }

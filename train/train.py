@@ -6,7 +6,7 @@ import numpy as np
 from PIL import Image
 D=sys.argv[1]; HO=sys.argv[sys.argv.index('--holdout')+1] if '--holdout' in sys.argv else None
 OUT=sys.argv[sys.argv.index('--out')+1] if '--out' in sys.argv else None
-rng=np.random.default_rng(7); N=14
+rng=np.random.default_rng(int(os.environ.get("SEED",7))); N=14
 KIND=['hole','candy','bomb','F1','F2','F3','F4','F5','swirl','machine','chocolate','ingredient','ribbon','gum','jelly','bubbles','W1','W2','W3','W4']
 COL=['r','o','y','g','b','p']; SPEC=['','h','v','w','f']; LOCK=['none','licorice','marmalade','honey']
 def parse(l):

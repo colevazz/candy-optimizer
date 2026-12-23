@@ -73,7 +73,20 @@ const Header = (() => {
     return cuts.slice(1).map((e, j) => { const px = b.px.filter(i => { const x = i % b.W - ox; return x >= cuts[j] && x < e; }); let x0 = b.W, x1 = 0, y0 = 1e9, y1 = 0; for (const i of px) { const x = i % b.W, y = (i / b.W) | 0; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); } return { ...b, px, x: x0 + b.x0, y: y0 + b.y0, w: x1 - x0 + 1, h: y1 - y0 + 1, n: px.length }; });
   }
   const navy = (r, g, b) => r < 100 && b - r > 34 && g < 128 && b < 180;
-  const countDigits = (im, x0, x1, p) => blobs(im, x0, p.t + 0.55 * U, x1, p.b, navy).filter(b => b.h > 0.17 * U && b.h < 0.42 * U && b.w < 0.85 * U && b.n > 0.007 * U * U).flatMap(split);
+  // At small sizes a thin stroke can break and leave one digit in two pieces, one above the other: put those back together.
+  function mend(bs) {
+    const out = []; for (const b of bs.filter(b => b.n > 4)) {
+      const a = out.find(a => Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x) >= 0.55 * Math.min(a.w, b.w) && Math.max(a.y + a.h, b.y + b.h) - Math.min(a.y, b.y) < 0.36 * U && Math.max(a.x + a.w, b.x + b.w) - Math.min(a.x, b.x) < 0.3 * U);
+      if (!a) { out.push({ ...b }); continue; }
+      const x = Math.min(a.x, b.x), y = Math.min(a.y, b.y); a.w = Math.max(a.x + a.w, b.x + b.w) - x; a.h = Math.max(a.y + a.h, b.y + b.h) - y; a.x = x; a.y = y; a.n += b.n; a.px = [...a.px, ...b.px]; a.cut = a.cut || b.cut;
+    }
+    return out.sort((p, q) => p.x - q.x);
+  }
+  const countDigits = (im, x0, x1, p) => {
+    const all = mend(blobs(im, x0, p.t + 0.55 * U, x1, p.b, navy)), good = b => b.h > 0.17 * U && b.h < 0.42 * U && b.w < 0.85 * U && b.n > 0.007 * U * U, ds = all.filter(good);
+    if (ds.length && all.some(b => !good(b) && b.n > 0.004 * U * U && b.h < 0.42 * U && b.y < ds[0].y + ds[0].h && b.y + b.h > ds[0].y && Math.min(Math.abs(b.x - ds.at(-1).x - ds.at(-1).w), Math.abs(b.x + b.w - ds[0].x), ...ds.map(d => Math.abs(b.x - d.x))) < 0.2 * U)) return []; // a digit is in pieces: no count is better than a wrong one
+    return ds.flatMap(split);
+  };
 
   // One goal's picture as a board-sized 14x14 square: panel colour swapped for a board tile, and the count (bottom right) replaced by the mirrored left side.
   function icon(im, p, cx, side, tile = TILE) {
