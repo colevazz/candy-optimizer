@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Candy Optimizer</title>
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#faf5f7,#1b1220);--panel:light-dark(#fff,#271a2e);--ink:light-dark(#2b1330,#f6ecf6);--soft:light-dark(#715a75,#b9a3bf);--line:light-dark(#e9dce6,#3d2b46);--hot:light-dark(#c81d6e,#ff5fa6);--hotink:light-dark(#fff,#2b0a1b);--warn:light-dark(#8a5200,#ffc46b);--warnbg:light-dark(#fff1d9,#3b2a12)}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 ui-rounded,"SF Pro Rounded","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
+header{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;padding:12px 20px;border-bottom:1px solid var(--line)}
+h1{font-size:18px;margin:0 auto 0 0;font-weight:750}
+h2{font-size:14px;margin:0 0 8px;font-weight:700}
+button{font:inherit;font-weight:600;color:var(--ink);background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:8px 14px;cursor:pointer;min-height:38px}
+button:hover{border-color:var(--hot)}button:focus-visible,input:focus-visible,summary:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+button.main{background:var(--hot);color:var(--hotink);border-color:transparent}
+[hidden]{display:none!important}
+main{display:grid;grid-template-columns:minmax(0,1fr) 370px;gap:20px;padding:20px;max-width:1320px;margin:auto;align-items:start}
+@media(max-width:900px){main{grid-template-columns:minmax(0,1fr);padding:12px}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;margin-bottom:14px}
+#stage{position:relative;background:#150d19;border-radius:14px;min-height:min(62vh,560px);display:grid;place-items:center;overflow:hidden}
+#stage canvas{max-width:100%;max-height:78vh;display:block;touch-action:none}
+#welcome{color:#f6ecf6;max-width:480px;padding:32px 24px}
+#welcome p{color:#cdbbd2;margin:0 0 14px}#welcome h2{font-size:22px}
+#welcome ol{padding-left:20px;color:#e4d6e8;margin:0 0 20px}#welcome li{margin:6px 0}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+#status{font-size:14px;color:var(--soft);min-height:21px;margin:10px 2px}
+#status.warn{color:var(--warn);background:var(--warnbg);padding:8px 12px;border-radius:10px}
+#move{font-size:22px;font-weight:750;line-height:1.25;margin:0 0 6px;text-wrap:balance}#why{margin:0;color:var(--soft)}
+#others{list-style:none;margin:0;padding:0}
+#others button{display:block;width:100%;text-align:left;border:0;border-top:1px solid var(--line);border-radius:0;padding:10px 2px;font-weight:600;background:none}
+#others small{display:block;color:var(--soft);font-weight:400;font-size:13px}
+.bar{display:block;height:4px;border-radius:2px;background:var(--hot);margin-top:6px;opacity:.7}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chips button{min-height:34px;padding:5px 11px;font-size:14px}
+.chips button[aria-pressed=true]{background:var(--hot);color:var(--hotink);border-color:transparent}
+.dot{display:inline-block;width:12px;height:12px;border-radius:50%;margin-right:6px;vertical-align:-1px;box-shadow:0 0 0 1px #0003}
+.hint{color:var(--soft);font-size:13px;margin:8px 0 0}
+label.opt{display:flex;gap:8px;align-items:flex-start;margin:10px 0}summary{cursor:pointer;font-weight:700}
+input[type=number]{font:inherit;width:62px;padding:6px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+textarea{font:inherit;display:block;width:100%;padding:8px;margin-top:4px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);resize:vertical}#recdot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#e5262f;margin-right:7px}
+select{font:inherit;padding:7px 10px;min-height:36px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);max-width:100%}
+#desk.editing{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(240px,1fr);gap:12px;align-items:start}
+#desk.editing #stage{min-height:0}
+@media(max-width:600px){#desk.editing{grid-template-columns:minmax(0,1fr)}#desk.editing #stage canvas{max-height:46vh}}
+#autobox{margin:0 0 12px}#autorow{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;margin-top:6px;font-weight:600}#autorow span{display:flex;gap:6px;align-items:center}#autorow canvas{width:34px;height:34px;border-radius:7px}#autoskip{margin-top:8px}
+#fix{margin:0;padding:14px}#fix h3{font-size:13px;margin:11px 0 5px;color:var(--soft)}#fix .chips button{min-height:32px;padding:4px 10px}
+#view{cursor:pointer}
+#fixhead{display:flex;gap:12px;align-items:center}#fixpic{width:52px;height:52px;border-radius:8px}#fixhead button{margin-left:auto}
+</style>
+</head>
+<body>
+<header>
+  <h1>Candy Optimizer <span class="hint" style="font-weight:400">version 9</span></h1>
+  <button id="share" class="main">Share game window</button>
+  <button id="pop" hidden>Pop out on top</button>
+  <button id="again" hidden>Find board again</button>
+  <button id="stop" hidden>Stop sharing</button>
+</header>
+<main>
+  <section>
+    <div id="desk">
+    <div id="stage">
+      <div id="welcome">
+        <h2>See your best move while you play</h2>
+        <p id="unsupported" hidden>This browser can’t share a window. Open this file in Chrome or Edge on a computer.</p>
+        <ol>
+          <li>Open Candy Crush and start a level. On a Mac, iPhone Mirroring works too: take this browser out of full screen first, or the phone won’t be in the list.</li>
+          <li>Choose <b>Share game window</b> and pick the game’s window or tab, not the entire screen.</li>
+          <li>Choose <b>Pop out on top</b> to keep the move visible beside your game.</li>
+        </ol>
+        <p>It only reads the window you share. Nothing is uploaded, and nothing is kept unless you record.</p>
+        <div class="row"><button id="share2" class="main">Share game window</button><button id="open">Open a screenshot</button></div>
+      </div>
+      <canvas id="view" hidden></canvas>
+    </div>
+    <div class="card" id="fix" hidden role="group" aria-labelledby="fixtitle">
+      <div id="fixhead"><canvas id="fixpic" width="64" height="64"></canvas><div><h2 id="fixtitle" style="margin:0"></h2><span id="fixnow" class="hint" style="margin:0" role="status"></span></div><button id="fdone" class="main">Done</button></div>
+      <h3>Color</h3><div class="chips" id="fcolor"></div>
+      <h3>Candy type</h3><div class="chips" id="fspec"></div>
+      <h3><label for="fother">Not a candy?</label></h3><select id="fother"><option value="">Choose…</option></select>
+      <h3>On top of it</h3><div class="chips" id="flock"></div>
+      <h3>Jelly under it</h3><div class="chips" id="fjelly"></div>
+      <h3>Priority</h3><div class="chips" id="ftarget"></div>
+      <p class="hint">Changes apply right away. Click any other square to fix that one next.</p>
+      <div class="chips" style="margin-top:10px"><button id="fall" hidden></button><button id="fundo" hidden>Undo my changes here</button></div>
+    </div>
+    </div>
+    <p id="status" role="status"></p>
+    <div class="row" id="tools" hidden>
+      <button id="show" aria-pressed="false">Show what I read</button>
+      <button id="manual">Set board by hand</button>
+      <button id="clear">Clear marks</button>
+      <span class="hint" style="margin:0">Something read wrong? Click that square to correct it.</span>
+    </div>
+    <div class="row card" id="manualbar" hidden>
+      <span>Drag a box around the board.</span>
+      <label>Columns <input id="mc" type="number" min="3" max="11" value="9"></label>
+      <label>Rows <input id="mr" type="number" min="3" max="11" value="9"></label>
+      <button id="muse" class="main">Use this box</button><button id="mcancel">Cancel</button>
+    </div>
+  </section>
+  <aside>
+    <div class="card" aria-live="polite"><h2>Best move</h2><p id="move">Waiting for a board</p><p id="why"></p></div>
+    <div class="card" id="otherbox" hidden><h2>Top moves</h2><ul id="others"></ul></div>
+    <div class="card"><h2>What does this level ask for?</h2>
+      <label class="opt" style="margin:0 0 10px"><input type="checkbox" id="auto"> <span>Set this for me</span></label>
+      <div id="autobox" role="status" hidden><p id="autosay" class="hint" style="margin:0"></p><div id="autorow"></div><button id="autoskip" hidden>Skip this one</button></div>
+      <div class="chips" id="goals"></div><div class="chips" id="colors" style="margin-top:8px"></div>
+      <p style="margin:12px 0 0"><label>Moves left <input id="moves" type="number" min="1" max="99" inputmode="numeric"></label> <span class="hint">This helps the last few moves aim to finish the level.</span></p><p class="hint">You can still change any of these. Your choice stays until the level’s goals change. With none picked it plays a balanced game.</p></div>
+    <div class="card"><h2><span id="recdot" hidden aria-hidden="true"></span>Record a game</h2>
+      <p id="recsay" class="hint" style="margin:0 0 10px" role="status"></p>
+      <button id="rec">Start recording</button>
+      <div id="recdone" hidden><div id="recgames"></div>
+        <p id="recnotes" class="hint" style="margin-top:12px"><label for="recnote">Anything it got wrong or missed?</label><textarea id="recnote" rows="3"></textarea></p>
+        <div class="row"><button id="recsave" class="main">Save file</button><button id="recdrop">Clear recording</button></div></div>
+      <p class="hint">Records the game board, its goals, the advice, your moves, and any popup on the phone, such as the win screen. It leaves out the rest of your screen.</p>
+    </div>
+    <details class="card"><summary>Settings</summary>
+      <label class="opt"><input type="checkbox" id="fish"> <span>2×2 squares make a fish<br><span class="hint">Turn off if your game doesn’t do this.</span></span></label>
+      <label class="opt"><input type="checkbox" id="tap"> <span>I can tap a special candy to set it off<br><span class="hint">King has been testing this with some players.</span></span></label>
+      <label class="opt"><input type="checkbox" id="deep"> <span>Think longer (about 2 seconds per move)</span></label>
+    </details>
+  </aside>
+</main>
+<input type="file" id="file" accept="image/*" hidden>
+<video id="video" muted playsinline hidden></video>
+<script id="engine-src">/*INLINE engine.js*/</script>
+<script>/*INLINE model.js*/</script>
+<script>/*INLINE vision.js*/</script>
+<script>/*INLINE header.js*/</script>
+<script>/*INLINE review.js*/</script>
+<script>/*INLINE recorder.js*/</script>
+<script>/*INLINE app.js*/</script>
+</body>
+</html>

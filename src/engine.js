@@ -1,0 +1,367 @@
+// Engine: Candy Crush Saga rules + move search. No DOM; runs in the browser, a worker or Node.
+const Engine = (() => {
+  // ---- pieces: small integers so boards copy fast ----
+  // candy = special*8 + colour (1..6). special: 0 plain, 1 striped-row, 2 striped-column, 3 wrapped, 4 fish, 5 wrapped about to explode again
+  const EMPTY = 0, UNKNOWN = 7, BOMB = 56, HOLE = 255;
+  const BIG = 47; // wrapped+wrapped, waiting for its second 5x5 blast
+  const PLAIN = 0, SH = 1, SV = 2, WRAP = 3, FISH = 4, PRIMED = 5;
+  const T = { FROST: 64, SWIRL: 72, CHOC: 80, TOFFEE: 88, CAKE: 96, SHELL: 104, MACHINE: 112, INGR: 120, OTHER: 128, GUM: 136 };
+  const LOCK_NONE = 0, LOCK_LICORICE = 1, LOCK_MARM = 2; // LOCK_MARM + n-1 for n layers of marmalade/honey
+  const candy = (color, special = 0) => special * 8 + color;
+  const colorOf = p => (p < 48 ? p & 7 : 0);
+  const specOf = p => p >> 3;
+  const isCandy = p => p > 0 && p < 48 && (p & 7) !== 7;
+  const isSpecial = p => p === BOMB || (isCandy(p) && p >= 8);
+  const typeOf = p => p & ~7, layersOf = p => p & 7;
+  const isBlocker = p => p >= 64 && p < 255;
+  const fixed = p => p >= 64 && (typeOf(p) === T.INGR || typeOf(p) === T.OTHER); // nothing breaks these
+  const falls = p => p !== EMPTY && p !== HOLE && (p < 64 || typeOf(p) === T.SWIRL || typeOf(p) === T.TOFFEE || typeOf(p) === T.INGR);
+
+  const DEFAULTS = {
+    colors: 0,               // 0 = infer from the board
+    fishFromSquare: true,    // 2x2 squares make a fish (added to Saga in 2025)
+    tapSpecials: false,      // tap a special candy to fire it (King was testing this in 2026)
+    weights: { candy: 1, jelly: 5, blocker: 3.5, swirl: 2, ingredient: 25, target: 8, color: 0, orderColor: 0, choc: 4 },
+  };
+
+  function rngFrom(seed) { let a = seed >>> 0 || 1; return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+
+  function makeState(rows, cols) { const n = rows * cols; return { rows, cols, p: new Uint8Array(n), lock: new Uint8Array(n), jelly: new Uint8Array(n), target: new Uint8Array(n) }; }
+  const clone = s => ({ rows: s.rows, cols: s.cols, p: s.p.slice(), lock: s.lock.slice(), jelly: s.jelly.slice(), target: s.target.slice() });
+
+  // Text boards for tests: r o y g b p + h v w f, BB, S swirl, F1-5, C1-3 chocolate, T1-5 toffee, K1-2 cake, P1-3 shell, U1-5 bubblegum, M machine, I ingredient, '.' hole, '_' empty, '?' unknown; prefix x licorice lock, m marmalade; suffix +1/+2 jelly, * target
+  function parse(text) {
+    const rows = text.trim().split('\n').map(l => l.trim().split(/\s+/)), s = makeState(rows.length, rows[0].length), C = 'roygbp';
+    rows.forEach((row, r) => { if (row.length !== s.cols) throw Error('ragged board row ' + r); row.forEach((t, c) => {
+      const i = r * s.cols + c;
+      if (t.endsWith('*')) { s.target[i] = 1; t = t.slice(0, -1); }
+      const j = t.match(/\+(\d)$/); if (j) { s.jelly[i] = +j[1]; t = t.slice(0, -2); }
+      if (t[0] === 'x' && t.length > 1) { s.lock[i] = LOCK_LICORICE; t = t.slice(1); } else if (t[0] === 'm') { s.lock[i] = LOCK_MARM; t = t.slice(1); }
+      const n = +t[1] || 1;
+      s.p[i] = t === '.' ? HOLE : t === '_' ? EMPTY : t === '?' ? UNKNOWN : t === 'BB' ? BOMB : t === 'S' ? T.SWIRL + 1 : t === 'M' ? T.MACHINE + 1 : t === 'I' ? T.INGR + 1
+        : t[0] === 'F' ? T.FROST + n : t[0] === 'C' ? T.CHOC + n : t[0] === 'T' ? T.TOFFEE + n : t[0] === 'K' ? T.CAKE + n : t[0] === 'P' ? T.SHELL + n : t[0] === 'U' ? T.GUM + n
+          : candy(C.indexOf(t[0]) + 1, ' hvwf'.indexOf(t[1] || ' '));
+    }); });
+    return s;
+  }
+  function show(s) {
+    const C = ' roygbp', N = { [T.FROST]: 'F', [T.CHOC]: 'C', [T.TOFFEE]: 'T', [T.CAKE]: 'K', [T.SHELL]: 'P', [T.GUM]: 'U' }, out = [];
+    for (let r = 0; r < s.rows; r++) out.push(Array.from({ length: s.cols }, (_, c) => {
+      const i = r * s.cols + c, p = s.p[i]; let t = p === HOLE ? '.' : p === EMPTY ? '_' : p === UNKNOWN ? '?' : p === BOMB ? 'BB' : typeOf(p) === T.SWIRL && p >= 64 ? 'S' : p >= 64 ? (typeOf(p) === T.MACHINE ? 'M' : typeOf(p) === T.INGR ? 'I' : (N[typeOf(p)] || 'X') + layersOf(p)) : C[colorOf(p)] + (' hvwf!'[specOf(p)]).trim();
+      if (s.lock[i]) t = (s.lock[i] === 1 ? 'x' : 'm') + t; if (s.jelly[i]) t += '+' + s.jelly[i]; return t.padEnd(6);
+    }).join('').trimEnd());
+    return out.join('\n');
+  }
+
+  // ---- matching ----
+  const matchColor = (s, i) => (s.lock[i] < LOCK_MARM && isCandy(s.p[i]) && specOf(s.p[i]) !== PRIMED ? s.p[i] & 7 : 0);
+  function runLen(s, r, c, dr, dc, col) { let n = 0; for (r += dr, c += dc; r >= 0 && c >= 0 && r < s.rows && c < s.cols && matchColor(s, r * s.cols + c) === col; r += dr, c += dc) n++; return n; }
+  function matchesAt(s, i, square) {
+    const col = matchColor(s, i); if (!col) return false;
+    const r = (i / s.cols) | 0, c = i % s.cols, L = runLen(s, r, c, 0, -1, col), R = runLen(s, r, c, 0, 1, col), U = runLen(s, r, c, -1, 0, col), D = runLen(s, r, c, 1, 0, col);
+    if (L + R >= 2 || U + D >= 2) return true;
+    if (!square) return false;
+    const h = L ? -1 : R ? 1 : 0, v = U ? -1 : D ? 1 : 0;
+    return !!(h && v && matchColor(s, (r + v) * s.cols + c + h) === col);
+  }
+
+  // Is there anything to match at all? Most boards the search looks at have nothing, so this quick look saves most of the work.
+  const hue = new Uint8Array(256);
+  function anyGroup(s, square) {
+    const { rows: R, cols: C, p: P, lock: L } = s, n = R * C;
+    for (let i = 0; i < n; i++) { const p = P[i]; hue[i] = L[i] < LOCK_MARM && isCandy(p) && p >> 3 !== PRIMED ? p & 7 : 0; }
+    for (let r = 0, i = 0; r < R; r++) for (let c = 0; c < C; c++, i++) { const h = hue[i]; if (!h) continue;
+      if (c + 1 < C && hue[i + 1] === h && ((c + 2 < C && hue[i + 2] === h) || (square && r + 1 < R && hue[i + C] === h && hue[i + C + 1] === h))) return true;
+      if (r + 2 < R && hue[i + C] === h && hue[i + 2 * C] === h) return true;
+    }
+    return false;
+  }
+  // All match groups on the board, with the special candy each one makes.
+  function findGroups(s, opt, prefer) {
+    if (!anyGroup(s, opt.fishFromSquare)) return [];
+    const { rows: R, cols: C } = s, n = R * C, runs = [], id = new Int16Array(n).fill(-1);
+    for (let r = 0; r < R; r++) for (let c = 0; c < C;) { const col = hue[r * C + c]; let e = c + 1; while (e < C && col && hue[r * C + e] === col) e++; if (col && e - c >= 3) runs.push({ col, h: 1, cells: Array.from({ length: e - c }, (_, k) => r * C + c + k) }); c = e; }
+    for (let c = 0; c < C; c++) for (let r = 0; r < R;) { const col = hue[r * C + c]; let e = r + 1; while (e < R && col && hue[e * C + c] === col) e++; if (col && e - r >= 3) runs.push({ col, h: 0, cells: Array.from({ length: e - r }, (_, k) => (r + k) * C + c) }); r = e; }
+    const groups = [];
+    for (const run of runs) {
+      let g = null;
+      for (const i of run.cells) if (id[i] >= 0) { const o = groups[id[i]]; if (!g) g = o; else if (g !== o) { for (const x of o.cells) id[x] = g.k; g.cells = [...new Set([...g.cells, ...o.cells])]; g.runs.push(...o.runs); o.dead = true; } }
+      if (!g) { g = { k: groups.length, col: run.col, cells: [], runs: [] }; groups.push(g); }
+      g.runs.push(run); for (const i of run.cells) { if (id[i] !== g.k) g.cells.push(i); id[i] = g.k; } g.cells = [...new Set(g.cells)];
+    }
+    if (opt.fishFromSquare) for (let r = 0; r + 1 < R; r++) for (let c = 0; c + 1 < C; c++) {
+      const k = r * C + c, col = hue[k]; if (!col || hue[k + 1] !== col || hue[k + C] !== col || hue[k + C + 1] !== col) continue;
+      const q = [k, k + 1, k + C, k + C + 1];
+      const hit = [...new Set(q.map(i => id[i]).filter(k => k >= 0))];
+      if (!hit.length) { const g = { k: groups.length, col, cells: q, runs: [], fish: true }; groups.push(g); for (const i of q) id[i] = g.k; }
+      else { const g = groups[hit[0]]; g.fish = true; for (const i of q) if (id[i] < 0) { id[i] = g.k; g.cells.push(i); } }
+    }
+    const out = [];
+    for (const g of groups) {
+      if (g.dead) continue;
+      const long = g.runs.reduce((a, b) => (!a || b.cells.length > a.cells.length ? b : a), null), len = long ? long.cells.length : 0, H = g.runs.some(x => x.h), V = g.runs.some(x => !x.h);
+      let make = 0, at = -1;
+      if (len >= 5) make = BOMB; else if (H && V) make = candy(g.col, WRAP); else if (len === 4) make = candy(g.col, long.h ? SV : SH); else if (g.fish) make = candy(g.col, FISH);
+      if (make) {
+        at = (prefer || []).find(i => g.cells.includes(i)); if (at === undefined) at = -1;
+        if (at < 0 && H && V) at = g.cells.find(i => g.runs.some(x => x.h && x.cells.includes(i)) && g.runs.some(x => !x.h && x.cells.includes(i))) ?? -1;
+        if (at < 0) at = long ? long.cells[len >> 1] : g.cells[3];
+        if (s.lock[at]) at = g.cells.find(i => !s.lock[i]) ?? -1; // a locked cell keeps its own candy
+      }
+      out.push({ col: g.col, cells: g.cells, make: at < 0 ? 0 : make, at });
+    }
+    return out;
+  }
+
+  // ---- one "wave": everything that gets hit at the same moment ----
+  function wave(s, ctx) {
+    const { rows: R, cols: C } = s, n = R * C, W = ctx.opt.weights;
+    const done = new Uint8Array(n), adj = new Uint8Array(n), queue = [], fishJobs = [];
+    const w = { done, queue };
+    const gain = (k, v, i) => { ctx.score += v; ctx.info[k] = (ctx.info[k] || 0) + 1; if (s.target[i]) { ctx.score += W.target; ctx.info.targets = (ctx.info.targets || 0) + 1; s.target[i] = 0; } };
+    const hitJelly = i => { if (s.jelly[i]) { s.jelly[i]--; gain('jelly', W.jelly, i); } };
+    const blockerHit = (i, adjacent) => {
+      const p = s.p[i], t = typeOf(p), L = layersOf(p);
+      if (fixed(p)) return;
+      if (t === T.SHELL && adjacent) return;           // licorice shell / popcorn: special candies only
+      if (t === T.MACHINE) { gain('blockers', W.blocker, i); return; }
+      if (L > 1) { s.p[i] = p - 1; gain(t === T.CHOC ? 'choc' : 'blockers', W.blocker, i); return; }
+      if (t === T.SHELL) { s.p[i] = BOMB; gain('blockers', W.blocker + 6, i); return; }
+      s.p[i] = EMPTY; hitJelly(i);
+      if (t === T.CHOC) gain('choc', W.choc, i); else if (t === T.SWIRL) gain('swirls', W.swirl, i); else gain('blockers', W.blocker, i);
+      if (t === T.GUM) { const r = (i / C) | 0, c = i % C; for (let y = Math.max(0, r - 1); y <= Math.min(R - 1, r + 1); y++) for (let x = Math.max(0, c - 1); x <= Math.min(C - 1, c + 1); x++) queue.push([y * C + x, 0]); } // pops like a wrapped candy
+      if (t === T.CAKE) { // last slice of a cake bomb clears the board
+        const r = (i / C) | 0, c = i % C; let left = false;
+        for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) { const y = r + a, x = c + b; if (y >= 0 && x >= 0 && y < R && x < C && typeOf(s.p[y * C + x]) === T.CAKE && s.p[y * C + x] < 255) left = true; }
+        if (!left) for (let k = 0; k < n; k++) queue.push([k, 0]);
+      }
+    };
+    // returns true if a stripe beam must stop here
+    w.hit = i => {
+      const p = s.p[i]; if (p === HOLE) return false;
+      const stops = p >= 64 && typeOf(p) === T.SWIRL && s.lock[i] < LOCK_MARM;
+      if (done[i]) return stops; done[i] = 1;
+      if (s.lock[i]) { s.lock[i] = s.lock[i] > LOCK_MARM ? s.lock[i] - 1 : 0; gain('locks', W.blocker, i); return stops; } // contents survive
+      if (p === EMPTY) { hitJelly(i); return false; }
+      if (p >= 64) { blockerHit(i, false); return stops; }
+      s.p[i] = EMPTY; hitJelly(i); gain('candies', W.candy + (ctx.opt.orderColors && ctx.opt.orderColors.includes(colorOf(p)) ? W.orderColor || 4 : 0), i);
+      if (isSpecial(p) || p === BIG) { ctx.info.fired = (ctx.info.fired || 0) + 1; w.fire(i, p); }
+      return false;
+    };
+    w.neighbours = i => { const r = (i / C) | 0, c = i % C; if (r) adj[i - C] = 1; if (r < R - 1) adj[i + C] = 1; if (c) adj[i - 1] = 1; if (c < C - 1) adj[i + 1] = 1; };
+    w.beam = (r, c, horiz) => { for (const d of [-1, 1]) for (let y = r, x = c; y >= 0 && x >= 0 && y < R && x < C; horiz ? x += d : y += d) { const i = y * C + x; if (y === r && x === c) { if (d === 1) w.hit(i); continue; } if (w.hit(i)) break; } };
+    w.box = (r, c, k) => { for (let y = Math.max(0, r - k); y <= Math.min(R - 1, r + k); y++) for (let x = Math.max(0, c - k); x <= Math.min(C - 1, c + k); x++) w.hit(y * C + x); };
+    w.color = col => { for (let i = 0; i < n; i++) if (isCandy(s.p[i]) && (s.p[i] & 7) === col && s.lock[i] < LOCK_MARM) w.hit(i); };
+    w.fire = (i, p) => {
+      const r = (i / C) | 0, c = i % C, sp = specOf(p);
+      if (p === BOMB) { const cnt = [0, 0, 0, 0, 0, 0, 0]; for (let k = 0; k < n; k++) if (isCandy(s.p[k])) cnt[s.p[k] & 7]++; let best = 1; for (let k = 2; k < 7; k++) if (cnt[k] > cnt[best]) best = k; w.color(best); }
+      else if (sp === SH) w.beam(r, c, true); else if (sp === SV) w.beam(r, c, false);
+      else if (sp === WRAP) { w.box(r, c, 1); s.p[i] = candy(p & 7, PRIMED); }   // explodes again after falling
+      else if (sp === PRIMED) w.box(r, c, p === BIG ? 2 : 1);
+      else if (sp === FISH) w.fish(1, 0);
+    };
+    w.fish = (count, carry) => fishJobs.push([count, carry]);
+    // What a striped or wrapped fish would break if it landed on square i.
+    const reach = (i, carry) => {
+      const r = (i / C) | 0, c = i % C, val = k => { const p = s.p[k]; return done[k] || p === HOLE ? 0 : (s.target[k] ? 3 : 0) + (s.lock[k] ? 1 : 0) + (p >= 64 && !fixed(p) ? 1 : 0) + (s.jelly[k] && p < 64 && !s.lock[k] ? 1 : 0); };
+      let v = val(i);
+      if (carry === WRAP) { for (let y = Math.max(0, r - 1); y <= Math.min(R - 1, r + 1); y++) for (let x = Math.max(0, c - 1); x <= Math.min(C - 1, c + 1); x++) if (y !== r || x !== c) v += val(y * C + x); return v; }
+      for (const d of [-1, 1]) for (let y = r, x = c; ;) { if (carry === SH) x += d; else y += d; if (y < 0 || x < 0 || y >= R || x >= C) break; const k = y * C + x; v += val(k); if (s.p[k] >= 64 && typeOf(s.p[k]) === T.SWIRL && s.lock[k] < LOCK_MARM) break; }
+      return v;
+    };
+    w.release = () => { // fish pick goal cells first, then blockers, then any candy
+      while (fishJobs.length || queue.length) {
+        while (queue.length) w.hit(queue.shift()[0]);
+        if (!fishJobs.length) break;
+        const [count, carry] = fishJobs.shift();
+        for (let f = 0; f < count; f++) {
+          let best = 0, pool = [];
+          for (let i = 0; i < n; i++) {
+            const p = s.p[i]; if (p === HOLE || done[i] || (p === EMPTY && !s.jelly[i]) || fixed(p)) continue;
+            const v = s.target[i] ? 4 : s.jelly[i] && p < 64 ? 3 : p >= 64 || s.lock[i] ? 2 : 1;
+            if (v > best) { best = v; pool = [i]; } else if (v === best) pool.push(i);
+          }
+          if (!pool.length) break;
+          // a striped or wrapped fish lands where it breaks the most (seen in a recorded game, where three of four did exactly that)
+          if (carry && pool.length > 1 && ctx.rng() < 0.75) { let top = -1, keep = []; for (const k of pool) { const v = reach(k, carry); if (v > top) { top = v; keep = [k]; } else if (v === top) keep.push(k); } pool = keep; }
+          const i = pool[(ctx.rng() * pool.length) | 0], r = (i / C) | 0, c = i % C; w.hit(i);
+          if (carry === SH || carry === SV) w.beam(r, c, carry === SH); else if (carry === WRAP) w.box(r, c, 1);
+        }
+      }
+    };
+    w.finish = () => { w.release(); for (let i = 0; i < n; i++) if (adj[i] && !done[i]) { if (s.lock[i] >= LOCK_MARM) { s.lock[i] = s.lock[i] > LOCK_MARM ? s.lock[i] - 1 : 0; gain('locks', W.blocker, i); } else if (isBlocker(s.p[i]) && !s.lock[i]) blockerHit(i, true); } w.release(); };
+    return w;
+  }
+
+  // ---- gravity ----
+  function settle(s, ctx, spawn) {
+    const { rows: R, cols: C } = s, P = s.p, L = s.lock;
+    const solid = i => P[i] !== HOLE && P[i] !== EMPTY && (L[i] || !falls(P[i]));
+    for (let again = true; again;) {
+      again = false;
+      for (let c = 0; c < C; c++) {
+        let w = R - 1; // next slot to fill, scanning up
+        for (let r = R - 1; r >= 0; r--) {
+          const i = r * C + c; if (P[i] === HOLE || P[i] === EMPTY) continue;
+          if (solid(i)) { w = r - 1; continue; }
+          while (w > r && P[w * C + c] !== EMPTY) w--;
+          if (w > r) { P[w * C + c] = P[i]; P[i] = EMPTY; }
+        }
+        for (let r = 0; r < R; r++) { const i = r * C + c; if (P[i] === HOLE) continue; if (P[i] !== EMPTY) break; P[i] = spawn(); }
+      }
+      // gaps under blockers fill diagonally
+      for (let r = 1; r < R && !again; r++) for (let c = 0; c < C; c++) {
+        const i = r * C + c; if (P[i] !== EMPTY) continue;
+        const opts = [c - 1, c + 1].filter(x => x >= 0 && x < C).map(x => (r - 1) * C + x).filter(j => P[j] !== EMPTY && P[j] !== HOLE && !solid(j));
+        if (opts.length) { const j = opts[0]; P[i] = P[j]; P[j] = EMPTY; again = true; break; }
+      }
+      // ingredients leave at the bottom of their column
+      for (let c = 0; c < C; c++) { let r = R - 1; while (r >= 0 && P[r * C + c] === HOLE) r--; if (r >= 0) { const i = r * C + c; if (P[i] >= 64 && P[i] < 255 && typeOf(P[i]) === T.INGR && !L[i]) { P[i] = EMPTY; ctx.score += ctx.opt.weights.ingredient; ctx.info.ingredients = (ctx.info.ingredients || 0) + 1; again = true; } } }
+    }
+  }
+
+  // ---- moves ----
+  const swappable = (s, i) => { const p = s.p[i]; return !s.lock[i] && p !== EMPTY && p !== HOLE && p !== UNKNOWN && (p < 64 || typeOf(p) === T.SWIRL || typeOf(p) === T.TOFFEE || typeOf(p) === T.INGR); };
+  function legalMoves(s, opt) {
+    const out = [], { rows: R, cols: C, p: P } = s;
+    const test = (a, b) => {
+      if (!swappable(s, a) || !swappable(s, b)) return;
+      const x = P[a], y = P[b], combo = (isSpecial(x) && isSpecial(y)) || (x === BOMB && isCandy(y)) || (y === BOMB && isCandy(x));
+      if (combo) { out.push({ a, b }); if (x !== BOMB && y !== BOMB && isSpecial(x) && isSpecial(y)) out.push({ a: b, b: a }); return; } // a combo is centred where the swipe ends
+      if (x === y) return;
+      P[a] = y; P[b] = x; const ok = matchesAt(s, a, opt.fishFromSquare) || matchesAt(s, b, opt.fishFromSquare); P[a] = x; P[b] = y;
+      if (ok) out.push({ a, b });
+    };
+    for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) { const i = r * C + c; if (c + 1 < C) test(i, i + 1); if (r + 1 < R) test(i, i + C); if (opt.tapSpecials && !s.lock[i] && isSpecial(P[i])) out.push({ a: i, b: i, tap: true }); }
+    return out;
+  }
+
+  // Swapping two specials (or anything with a colour bomb).
+  function combo(s, w, a, b, ctx) {
+    const P = s.p, C = s.cols, n = P.length, x = P[a], y = P[b], r = (b / C) | 0, c = b % C, sx = specOf(x), sy = specOf(y), stripe = q => q === SH || q === SV;
+    const eat = () => { P[a] = candy(1); P[b] = candy(1); w.hit(a); w.hit(b); };
+    if (x === BOMB && y === BOMB) { ctx.info.combo = 'two color bombs'; eat(); for (let i = 0; i < n; i++) w.hit(i); return; }
+    if (x === BOMB || y === BOMB) {
+      const other = x === BOMB ? y : x, col = other & 7, sp = specOf(other);
+      ctx.info.combo = 'color bomb + ' + pieceName(other);
+      P[x === BOMB ? a : b] = candy(col);
+      const list = []; for (let i = 0; i < n; i++) if (isCandy(P[i]) && (P[i] & 7) === col && s.lock[i] < LOCK_MARM) list.push(i);
+      if (sp) for (const i of list) if (!s.lock[i] && P[i] < 8) P[i] = candy(col, stripe(sp) ? (ctx.rng() < 0.5 ? SH : SV) : sp);
+      for (const i of list) w.hit(i);
+      return;
+    }
+    if (stripe(sx) && stripe(sy)) { ctx.info.combo = 'striped + striped'; eat(); w.beam(r, c, true); w.beam(r, c, false); return; }
+    if ((stripe(sx) && sy === WRAP) || (stripe(sy) && sx === WRAP)) { ctx.info.combo = 'striped + wrapped'; eat(); for (let k = -1; k <= 1; k++) { if (r + k >= 0 && r + k < s.rows) w.beam(r + k, c, true); if (c + k >= 0 && c + k < C) w.beam(r, c + k, false); } return; }
+    if (sx === WRAP && sy === WRAP) { ctx.info.combo = 'wrapped + wrapped'; eat(); w.box(r, c, 2); P[b] = BIG; return; }
+    const o = sx === FISH ? sy : sx; ctx.info.combo = o === FISH ? 'fish + fish' : 'fish + ' + (o === WRAP ? 'wrapped' : 'striped'); eat(); w.fish(o === FISH ? 3 : 1, o === FISH ? 0 : o); // one striped or wrapped fish; two fish make three
+  }
+
+  // Plays a move on s in place. spawn() supplies candies falling in from the top.
+  function play(s, m, opt, rng, spawn) {
+    const ctx = { score: 0, info: {}, opt, rng, made: [] }, P = s.p, { a, b } = m, hadChoc = P.some(p => p >= 64 && p < 255 && typeOf(p) === T.CHOC);
+    const x = P[a], y = P[b]; let first = true, w = null;
+    if (m.tap) { w = wave(s, ctx); ctx.info.combo = 'tap'; w.hit(a); w.finish(); }
+    else {
+      const special = (isSpecial(x) && isSpecial(y)) || x === BOMB || y === BOMB;
+      if (special) { w = wave(s, ctx); combo(s, w, a, b, ctx); w.finish(); } else { P[a] = y; P[b] = x; first = false; }
+    }
+    if (first) settle(s, ctx, spawn);
+    for (let step = 0; step < 40; step++) {
+      const groups = findGroups(s, opt, step === 0 && !first ? [b, a] : null), primed = [];
+      for (let i = 0; i < P.length; i++) if (P[i] < 48 && specOf(P[i]) === PRIMED) primed.push(i);
+      if (!groups.length && !primed.length) break;
+      w = wave(s, ctx);
+      for (const g of groups) for (const i of g.cells) w.neighbours(i);
+      for (const g of groups) for (const i of g.cells) w.hit(i);
+      for (const i of primed) w.hit(i);
+      w.finish();
+      for (const g of groups) if (g.make && P[g.at] === EMPTY) { P[g.at] = g.make; ctx.made.push({ piece: g.make, step }); }
+      if (step) ctx.info.cascades = step;
+      settle(s, ctx, spawn);
+    }
+    if (hadChoc && !ctx.info.choc) { // untouched chocolate eats a neighbour
+      const C = s.cols, opts = [];
+      for (let i = 0; i < P.length; i++) if (P[i] >= 64 && P[i] < 255 && typeOf(P[i]) === T.CHOC) for (const j of [i % C ? i - 1 : -1, i % C < C - 1 ? i + 1 : -1, i - C, i + C]) if (j >= 0 && j < P.length && P[j] > 0 && P[j] < 48 && !s.lock[j]) opts.push(j);
+      if (opts.length) { P[opts[(rng() * opts.length) | 0]] = T.CHOC + 1; ctx.score -= opt.weights.choc; ctx.info.chocSpread = 1; }
+    }
+    return ctx;
+  }
+
+  // Value of specials still on the board, and of specials sitting next to each other.
+  const HOLD = [0, 5, 5, 6.5, 5, 0, 0, 15];
+  // The level is over once everything the player picked as a goal is gone.
+  const GOAL = { jelly: (s, i) => s.jelly[i], ingredient: (s, i) => is(s, i, T.INGR), choc: (s, i) => is(s, i, T.CHOC), swirl: (s, i) => is(s, i, T.SWIRL), blocker: (s, i) => s.lock[i] || (s.p[i] >= 64 && s.p[i] < 255 && ![T.INGR, T.SWIRL, T.CHOC, T.MACHINE].includes(typeOf(s.p[i]))) };
+  const is = (s, i, t) => s.p[i] !== HOLE && s.p[i] >= 64 && typeOf(s.p[i]) === t;
+  const remaining = (s, goals) => { let n = 0; for (const g of goals) if (GOAL[g]) for (let i = 0; i < s.p.length; i++) if (GOAL[g](s, i)) n++; return n; };
+  // How much of each goal is on the board now, counted the way the game counts it. If the game wants more than that, the rest still has to drop in.
+  const supply = (s, g) => { let n = 0; for (let i = 0; i < s.p.length; i++) if (GOAL[g](s, i)) n += g === 'jelly' ? s.jelly[i] : g === 'blocker' ? (s.lock[i] ? 1 : 0) + (s.p[i] >= 64 ? layersOf(s.p[i]) : 0) : 1; return n; };
+  const WIN = 1000, won = (s, opt) => !!opt.finish && remaining(s, opt.goals) === 0;
+  function potential(s) {
+    let v = 0; const { rows: R, cols: C, p: P } = s;
+    for (let i = 0; i < P.length; i++) { const p = P[i]; if (!isSpecial(p)) continue; const h = HOLD[specOf(p)] * (s.lock[i] ? 0.5 : 1); v += h; if (s.lock[i]) continue; const c = i % C; if (c + 1 < C && isSpecial(P[i + 1]) && !s.lock[i + 1]) v += 0.5 * (h + HOLD[specOf(P[i + 1])]); if (i + C < P.length && isSpecial(P[i + C]) && !s.lock[i + C]) v += 0.5 * (h + HOLD[specOf(P[i + C])]); }
+    return v;
+  }
+  const unknownSpawn = () => UNKNOWN;
+  // One-move look: only what is certain, ignoring lucky refills.
+  function sureValue(s, m, opt, seed = 99) { const t = clone(s), r = play(t, m, opt, rngFrom(seed), unknownSpawn); return { value: r.score + potential(t) + (won(t, opt) ? WIN : 0), r, t }; }
+  let spare = null; // one board reused for every look, instead of a new one each time
+  function greedy(s, opt) {
+    let best = null; if (!spare || spare.p.length !== s.p.length || spare.cols !== s.cols) spare = clone(s); const t = spare;
+    for (const m of legalMoves(s, opt)) { t.p.set(s.p); t.lock.set(s.lock); t.jelly.set(s.jelly); t.target.set(s.target); const v = play(t, m, opt, rngFrom(99), unknownSpawn).score + potential(t) + (won(t, opt) ? WIN : 0); if (!best || v > best.v) best = { m, v }; }
+    return best;
+  }
+
+  function options(s, user = {}) {
+    const o = { ...DEFAULTS, ...user, weights: { ...DEFAULTS.weights, ...(user.weights || {}) } };
+    const seen = new Set(); for (const p of s.p) if (isCandy(p)) seen.add(p & 7);
+    o.palette = [...seen]; for (let c = 1; o.palette.length < Math.max(4, o.colors || 0) && c <= 6; c++) if (!seen.has(c)) { o.palette.push(c); seen.add(c); }
+    return o;
+  }
+
+  // Ranks every legal move: average result over many random refills, looking `depth` moves ahead.
+  function solve(state, user = {}) {
+    const opt = options(state, user), left = user.movesLeft || 0, depth = left ? Math.min(left, user.depth || 3) : user.depth || 3, last = left > 0 && left <= depth;
+    opt.goals = (user.goals || []).filter(g => GOAL[g]); opt.finish = opt.goals.length > 0 && remaining(state, opt.goals) > 0 && !(user.orderColors || []).length && opt.goals.every(g => !(user.need && user.need[g] > supply(state, g))); const budget = user.timeMs || 700, maxRounds = user.rounds || 5000, t0 = Date.now(), base = potential(state);
+    let cand = legalMoves(state, opt).map(m => { const q = sureValue(state, m, opt); return { ...m, sure: q.value - base, info: q.r.info, made: q.r.made, combo: q.r.info.combo, n: 0, sum: 0, sq: 0, wins: 0 }; });
+    const D = depth, all = cand, seed = user.seed || 12345; let rounds = 0;
+    for (; rounds < maxRounds && cand.length; rounds++) {
+      if (!user.rounds && Date.now() - t0 > budget) break;
+      for (const m of cand) {
+        const rng = rngFrom(seed + rounds * 7919), pal = opt.palette, spawn = () => pal[(rng() * pal.length) | 0], s = clone(state);
+        let v = play(s, m, opt, rng, spawn).score, f = 1;
+        for (let d = 1; d < D; d++) { if (won(s, opt)) break; const g = greedy(s, opt); if (!g) { v -= 3; break; } f *= 0.92; v += f * play(s, g.m, opt, rng, spawn).score; }
+        const end = won(s, opt); if (end) m.wins++; v += (end ? f * WIN : 0) + (last ? 0 : f * potential(s)) - base; m.n++; m.sum += v; m.sq += v * v;
+      }
+      if (rounds >= 7 && rounds % 4 === 3 && cand.length > 2) { // spend the remaining time on the close contenders
+        const st = m => { const mean = m.sum / m.n; return { mean, se: Math.sqrt(Math.max(1e-6, m.sq / m.n - mean * mean) / m.n) }; };
+        const top = cand.reduce((x, y) => (y.sum / y.n > x.sum / x.n ? y : x)), T0 = st(top);
+        cand = cand.filter(m => { const q = st(m); return m === top || q.mean + 2.2 * Math.hypot(q.se, T0.se) > T0.mean; });
+      }
+    }
+    const moves = all.map(m => ({ a: m.a, b: m.b, tap: !!m.tap, value: m.n ? m.sum / m.n : m.sure, se: m.n > 1 ? Math.sqrt(Math.max(0, m.sq / m.n - (m.sum / m.n) ** 2) / m.n) : 0, sims: m.n, wins: m.n ? m.wins / m.n : 0, info: m.info, made: m.made.map(x => x.piece), combo: m.combo, alive: cand.includes(m) }));
+    moves.sort((x, y) => (y.alive - x.alive) || y.value - x.value);
+    return { moves, rounds, ms: Date.now() - t0, depth: D, last, finish: opt.finish };
+  }
+
+  // Several workers think about the same board with different luck; this pools what they found.
+  function merge(list) {
+    if (list.length < 2) return list[0]; const at = new Map();
+    for (const r of list) for (const m of r.moves) { const k = m.a + ',' + m.b + ',' + m.tap, e = at.get(k); if (e) { e.n += m.sims; e.sum += m.sims * m.value; e.sq += m.sims * (m.se * m.se * m.sims + m.value * m.value); e.w += m.sims * m.wins; e.alive += m.alive; } else at.set(k, { m, n: m.sims, sum: m.sims * m.value, sq: m.sims * (m.se * m.se * m.sims + m.value * m.value), w: m.sims * m.wins, alive: +m.alive }); }
+    const moves = [...at.values()].map(e => { const n = e.n || 1, v = e.n ? e.sum / n : e.m.value; return { ...e.m, value: v, se: Math.sqrt(Math.max(0, e.sq / n - v * v) / n), sims: e.n, wins: e.w / n, alive: 2 * e.alive >= list.length }; });
+    moves.sort((x, y) => (y.alive - x.alive) || y.value - x.value); return { ...list[0], moves, rounds: list.reduce((a, r) => a + r.rounds, 0), ms: Math.max(...list.map(r => r.ms)) };
+  }
+
+  const pieceName = p => p === BOMB ? 'color bomb' : ['', 'red', 'orange', 'yellow', 'green', 'blue', 'purple', 'unknown'][p & 7] + ['', ' striped candy', ' striped candy', ' wrapped candy', ' fish'][specOf(p)];
+  function explain(m) {
+    const i = m.info || {}, s = [], pl = (n, w, ws) => `${n} ${n > 1 ? ws || w + 's' : w}`;
+    if (m.combo === 'tap') s.push('Fires the special candy in place'); else if (m.combo) s.push('Combo: ' + m.combo);
+    const names = m.made.map(pieceName); if (names.length) s.push('Makes ' + names.map(n => 'a ' + n).join(' and ').replace(/\ba orange/g, 'an orange'));
+    const c = []; if (i.candies) c.push(pl(i.candies, 'candy', 'candies')); if (i.jelly) c.push(pl(i.jelly, 'jelly layer')); if (i.blockers) c.push(pl(i.blockers, 'blocker layer')); if (i.swirls) c.push(pl(i.swirls, 'licorice swirl')); if (i.locks) c.push(pl(i.locks, 'lock')); if (i.choc) c.push(pl(i.choc, 'chocolate')); if (c.length) s.push('Clears ' + c.join(', '));
+    if (i.ingredients) s.push('Brings down ' + pl(i.ingredients, 'dragon')); if (i.targets) s.push('Hits ' + pl(i.targets, 'marked target')); if (i.chocSpread) s.push('Chocolate will spread');
+    return s.join('. ');
+  }
+  const hasMatch = (s, opt = DEFAULTS) => findGroups(s, { ...opt, fishFromSquare: false }).length > 0;
+
+  return { EMPTY, UNKNOWN, BOMB, HOLE, T, PLAIN, SH, SV, WRAP, FISH, PRIMED, LOCK_NONE, LOCK_LICORICE, LOCK_MARM, DEFAULTS, candy, colorOf, specOf, isCandy, isSpecial, isBlocker, typeOf, layersOf, makeState, clone, parse, show, findGroups, legalMoves, play, solve, merge, greedy, sureValue, potential, options, explain, pieceName, hasMatch, rngFrom, remaining };
+})();
+if (typeof module !== 'undefined') module.exports = Engine;

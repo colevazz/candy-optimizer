@@ -1,0 +1,54 @@
+const test = require('node:test'), assert = require('node:assert/strict'), E = require('../src/engine.js');
+const opt = E.options(E.parse('r o y g'), {}), U = () => E.UNKNOWN;
+const go = (txt, a, b, o = {}) => { const s = E.parse(txt), i = ([r, c]) => r * s.cols + c, ctx = E.play(s, { a: i(a), b: i(b) }, { ...opt, ...o }, E.rngFrom(1), U); return { s, ctx, t: E.show(s).split('\n').map(l => l.trim().split(/\s+/)) }; };
+const made = x => x.ctx.made.map(m => E.pieceName(m.piece).replace(' candy', '') + (E.specOf(m.piece) === 1 ? '-row' : E.specOf(m.piece) === 2 ? '-col' : ''));
+
+test('three in a row clears and leaves nothing special', () => { const x = go('r r o\no y r\ny g b', [0, 2], [1, 2]); assert.deepEqual(made(x), []); assert.equal(x.ctx.info.candies, 3); });
+test('four in a row (vertical swipe) makes a column-striped candy at the swiped cell', () => { const x = go('r r o r\no y r g', [1, 2], [0, 2]); assert.deepEqual(made(x), ['red striped-col']); assert.equal(x.t[0][2], 'rv'); });
+test('four in a column makes a row-striped candy', () => assert.deepEqual(made(go('r o\nr y\ng r\nr b', [2, 1], [2, 0])), ['red striped-row']));
+test('L or T makes a wrapped candy', () => assert.deepEqual(made(go('o r y g\ny r b g\no g r r\ny r b o', [3, 1], [2, 1])), ['red wrapped']));
+test('five in a row makes a color bomb', () => assert.deepEqual(made(go('r r o r r\no y r g b', [1, 2], [0, 2])), ['color bomb']));
+test('2x2 square makes a fish only when enabled', () => { const b = 'r r o\nr o y\ng r b'; assert.deepEqual(made(go(b, [2, 1], [1, 1])), ['red fish']); assert.equal(E.legalMoves(E.parse(b), { ...opt, fishFromSquare: false }).some(m => m.a === 4 && m.b === 7), false); });
+test('row-striped candy clears its row; licorice swirl stops the beam', () => { const x = go('g b o r S y\nr rh o g b p\no y r b g y', [2, 2], [1, 2]); assert.equal(x.ctx.info.candies, 6); const y = go('g b o y p y\nr rh o S b p\no y r b g y', [2, 2], [1, 2]); assert.equal(y.ctx.info.candies, 3); assert.equal(y.ctx.info.swirls, 1); });
+test('wrapped candy explodes twice', () => { const x = go('p b y p g\ng y o b p\nr rw o g b\no y r b g\ny g b p o', [3, 2], [2, 2]); assert.ok(x.ctx.info.cascades >= 1); assert.ok(x.ctx.info.candies > 9 + 3); });
+test('color bomb clears one color, bomb+bomb clears the board', () => { assert.equal(go('BB r o\nr g r\no y r', [0, 0], [0, 1]).ctx.info.candies, 5); assert.equal(go('BB BB o\nr g r\no y r', [0, 0], [0, 1]).ctx.info.candies, 9); });
+test('striped+striped clears a cross; striped+wrapped clears a fat cross', () => {
+  const b = (x, y) => 'r o y g b\no y g b r\ny g ' + x + ' ' + y + ' o\ng b r o y\nb r o y g';
+  assert.equal(go(b('rh', 'bh'), [2, 2], [2, 3]).ctx.info.candies, 9); assert.equal(go(b('rh', 'bw'), [2, 3], [2, 2]).ctx.info.candies, 21);
+});
+test('wrapped+wrapped hits 5x5 twice', () => { const rows = Array.from({ length: 9 }, (_, r) => Array.from({ length: 9 }, (_, c) => 'roygb'[(r * 2 + c) % 5])); rows[4][4] = 'rw'; rows[4][5] = 'bw'; const x = go(rows.map(r => r.join(' ')).join('\n'), [4, 5], [4, 4]); assert.ok(x.ctx.info.candies >= 45, x.ctx.info.candies); });
+test('frosting loses one layer per match next to it, only once', () => { const x = go('r r o\nF3 F1 r\ny g b', [0, 2], [1, 2]); assert.equal(x.t[1][0], 'F2'); assert.equal(x.ctx.info.blockers, 2); });
+test('licorice lock: matching frees the candy but keeps it; locked candy cannot be swapped', () => { const s = 'xr r o\no y r\ny g b', x = go(s, [0, 2], [1, 2]); assert.equal(x.t[0][0], 'r'); assert.ok(!E.legalMoves(E.parse(s), opt).some(m => m.a === 0 || m.b === 0)); });
+test('marmalade protects contents and goes when a match is next to it', () => { const x = go('r r o\nmb y r\ny g b', [0, 2], [1, 2]); assert.equal(x.t[1][0], 'b'); assert.equal(E.legalMoves(E.parse('mr r o\no y r'), opt).length, 0); });
+test('jelly clears under matched candies, one layer each', () => { const x = go('r+1 r+2 o\no y r\ny g b', [0, 2], [1, 2]); assert.equal(x.ctx.info.jelly, 2); assert.match(x.t[0][1], /\+1$/); });
+test('chocolate spreads when not hit and not when hit', () => { assert.equal(go('r r o y\no y r g\ny g b C1', [0, 2], [1, 2]).ctx.info.chocSpread, 1); assert.equal(go('r r o y\no C1 r g\ny g b o', [0, 2], [1, 2]).ctx.info.chocSpread, undefined); });
+test('licorice shell ignores matches, special hits turn it into a color bomb', () => { assert.equal(go('r r o\nP1 y r\ny g b', [0, 2], [1, 2]).t[1][0], 'P1'); assert.equal(go('g b y r\nr rh o P1\no y r b', [2, 2], [1, 2]).t[1][3], 'BB'); });
+test('ingredient drops out at the bottom', () => { assert.equal(go('g I b\no y g\nr r o\n. . r', [3, 2], [2, 2]).ctx.info.ingredients, undefined); assert.equal(go('g I b\nr r o\n. . r', [2, 2], [1, 2]).ctx.info.ingredients, 1); });
+test('candies fall past holes and stop on blockers; gaps under blockers fill diagonally', () => { const x = go('b g y\n. F5 o\nr r o\no y r', [3, 2], [2, 2]); assert.ok(x.t.every(r => !r.includes('_'))); assert.equal(x.t[1][1].slice(0, 1), 'F'); });
+test('fish go for marked targets', () => { const s = E.parse('rf rf o\no y g*\nb p y'), c = E.play(s, { a: 0, b: 1 }, opt, E.rngFrom(3), U); assert.equal(c.info.targets, 1); });
+test('no legal move is ever a dud and every board stays full', () => {
+  const rnd = E.rngFrom(5); for (let k = 0; k < 150; k++) { const s = E.makeState(8, 8); for (let i = 0; i < 64; i++) s.p[i] = E.candy(1 + (rnd() * 5 | 0)); const sp = () => E.candy(1 + (rnd() * 5 | 0)); for (const m of E.legalMoves(s, opt).slice(0, 6)) { const t = E.clone(s), c = E.play(t, m, opt, rnd, sp); assert.ok(c.info.candies >= 3); assert.ok(!t.p.includes(E.EMPTY)); assert.ok(!E.hasMatch(t)); } }
+});
+test('solver takes an obvious color bomb', () => { const r = E.solve(E.parse('r r o r r y\no y r g b g\ny g b p o y\ng o y b p r'), { rounds: 20 }); assert.deepEqual([r.moves[0].a, r.moves[0].b], [2, 8]); assert.match(E.explain(r.moves[0]), /color bomb/); });
+test('a matched fish sends out one fish, fish+fish three', () => {
+  const x = go('rf r o y*\no y r g*\nb p y b*\ny g b p*', [1, 2], [0, 2]); assert.equal(x.ctx.info.targets, 1);
+  const y = go('rf bf o y*\no y g g*\nb p y b*\ny g b p*', [0, 0], [0, 1]); assert.equal(y.ctx.info.targets, 3);
+});
+test('with one move left the solver takes the move that finishes the level', () => {
+  const s = E.parse('r r o r r y\no y r g b g\ny g b p o y\ng o y b p b\nb p g y b o\no y p o p b'), i = 5 * 6 + 5; s.jelly[i - 6] = 1; // a color bomb is on offer at the top, the last jelly sits at the bottom right
+  const bomb = E.solve(s, { goals: ['jelly'], rounds: 20, timeMs: 5000 }), r = E.solve(s, { goals: ['jelly'], movesLeft: 1, rounds: 20, timeMs: 5000 });
+  assert.equal(r.finish, true); assert.equal(r.last, true); assert.equal(r.moves[0].wins, Math.max(...r.moves.map(m => m.wins))); assert.ok(r.moves[0].wins > 0.9, JSON.stringify([r.moves[0], bomb.moves[0]]));
+});
+test('bubblegum loses a layer per match beside it and pops like a wrapped candy', () => {
+  const x = go('r r o y\nU2 F1 r g\ny g b o', [0, 2], [1, 2]); assert.equal(x.t[1][0], 'U1'); assert.equal(x.ctx.info.blockers, 2);
+  const y = go('r r o y\nU1 F2 r g\nF1 F1 b o', [0, 2], [1, 2]); assert.ok(y.ctx.info.blockers >= 4, y.ctx.info.blockers); assert.ok(!E.show(y.s).includes('U'));
+});
+test('the solver does not count on finishing while more of a goal still has to drop in', () => {
+  const s = E.parse('r o y g\no r g y\nr y r o\nI g o y'); assert.equal(E.solve(s, { goals: ['ingredient'], need: { ingredient: 1 }, rounds: 2 }).finish, true); assert.equal(E.solve(s, { goals: ['ingredient'], need: { ingredient: 9 }, rounds: 2 }).finish, false);
+});
+
+test('pooling several searches gives the same as one long one would', () => {
+  const s = E.parse('r o y g b\no r g y p\nr y r o g\ng b o y b\np g b o r'), run = seed => E.solve(s, { rounds: 8, seed }), one = run(5), two = E.merge([run(5), run(5)]), mix = E.merge([run(5), run(9), run(77)]);
+  assert.equal(E.merge([one]), one); two.moves.forEach((m, i) => { assert.ok(Math.abs(m.value - one.moves[i].value) < 1e-9); assert.equal(m.sims, 2 * one.moves[i].sims); });
+  assert.equal(mix.moves.length, one.moves.length); assert.ok(mix.moves.every(m => Number.isFinite(m.value) && Number.isFinite(m.se)));
+});

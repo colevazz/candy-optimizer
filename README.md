@@ -1,0 +1,34 @@
+# Candy Optimizer
+
+Reads Candy Crush Saga from a shared window and shows the best move. It only gives advice; it never plays for you.
+
+**Nothing is kept unless you record.** Settings, corrections and answers last until the page is closed. *Start recording* keeps boards, pictures of them, the advice, and what the page said, in memory, until *Save file* downloads them as `candy-game-….json` or *Clear recording* drops them. Popups are pictured too, cropped to the phone. Nothing is uploaded.
+
+**Use it:** open https://colevazz.github.io/candy-optimizer/ in Chrome or Edge on a computer. Reload the page to get the newest version. Choose *Share game window*, pick the game's window or tab, then *Pop out on top*.
+
+| File | What it does |
+| --- | --- |
+| `src/engine.js` | Game rules (matches, specials, combos, blockers, gravity) and the move search |
+| `src/vision.js`, `src/model.js` | Finds the board, recognises each square |
+| `src/header.js` | Reads moves left and the goals from the strip at the top of the game |
+| `src/review.js` | Compares a board with the one before it: next turn or new level, and the 2×2 fish rule |
+| `src/recorder.js` | The recording: what it holds and the pictures in it |
+| `src/app.js`, `src/index.html` | Screen sharing, live loop, page |
+| `build.mjs` | `node build.mjs` packs `src/` into `index.html`, the page the link serves (and `candy-optimizer.html`, the same page as a file) |
+| `test/engine.test.js`, `test/review.test.js` | `node --test test/*.test.js` |
+| `test/report.js` | `node test/report.js candy-game-….json OUTDIR` judges a recording: reading, advice, your moves, outcome, hiccups |
+| `test/bench.js` | `node test/bench.js score 4 1` compares strategies on simulated games |
+| `train/train.py` | Retrains the recogniser for squares and goal pictures from labelled screenshots (not included) |
+| `train/digits.py`, `train/pack.py` | Retrains the digit reader; packs both models into `src/model.js` |
+
+**Correcting a square:** click it. A panel opens beside the board, each choice applies at once, and any other square can be clicked next. A correction holds while the square still looks the same. If other squares look the same but are read differently, a button offers to change them too.
+
+**New pieces:** a square the reader doesn't know shows as "not sure" rather than as a gap. When the picture is just the phone, the board is expected to be centred, so unknown pieces can't hide half of it.
+
+**Goals and moves left** are read from the phone game's header and set automatically (*Set this for me*). A change made by hand stays until the level's goals change. A goal picture it doesn't know is shown with a question; the button pressed is used until the page is closed. A new goal that looks a lot like a candy can be taken for that color. Orders for striped or wrapped candies count as their color, or it asks. The older pink header (web version) isn't read. In the last two moves the search stops saving up for later and ranks moves by how often they finish the chosen goals, unless the header asks for more than the board holds.
+
+**When the picture is interrupted:** a covered board keeps its corrections and advice until it is back; a paused picture or ended share is named in the panel and the pop-out, which has a *Share again* button; a move calculator that fails or hangs is restarted.
+
+**Rules it assumes:** a 2×2 square makes one fish, and a matched fish sends out one fish (fish + fish sends three). X locks on dragons open only to specials. Ribbons are frosting with two layers. Toffee swirls have one to four rings, one hit each (level 150 adds up to its goal that way). The orange block in level 150 is taken as two-layer frosting, a guess. Bubblegum loses a layer per match beside it and then pops like a wrapped candy; the half-open one is taken to have two layers left, which is a guess.
+
+**Not modelled:** portals, conveyor belts, fences between squares, candy-bomb countdowns, and which column an ingredient exits from. Jelly under frosting, locks and wrappers can't be seen; when nearly every visible square has jelly the reader assumes the hidden ones do too, and you can click a square to correct it. Boards drawn in the game's pre-2016 art may show a few squares of jelly that isn't there.

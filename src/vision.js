@@ -1,0 +1,270 @@
+// Vision: finds the board grid in a screenshot and turns each cell into features.
+// Pure functions over {data,width,height} RGBA images, so it runs in the browser, a worker or Node.
+const Vision = (() => {
+  // ---------- colour helpers ----------
+  function hsv(r, g, b) {
+    const mx = Math.max(r, g, b), mn = Math.min(r, g, b), d = mx - mn;
+    let h = 0;
+    if (d) {
+      if (mx === r) h = ((g - b) / d + 6) % 6; else if (mx === g) h = (b - r) / d + 2; else h = (r - g) / d + 4;
+      h *= 60;
+    }
+    return [h, mx ? d / mx : 0, mx / 255];
+  }
+  // 1 red, 2 orange, 3 yellow, 4 green, 5 blue, 6 purple, 0 = not a candy hue
+  function hueClass(h, s, v) {
+    if (s < 0.5 || v < 0.35) return 0;
+    if (h < 14 || h >= 345) return 1;
+    if (h < 41) return 2;
+    if (h < 62) return 3;
+    if (h >= 80 && h < 150) return 4;
+    if (h >= 200 && h < 236) return 5;
+    if (h >= 265 && h < 312) return 6;
+    return 0;
+  }
+
+  function shrink(img, maxSide) {
+    const k = Math.max(1, Math.max(img.width, img.height) / maxSide);
+    const w = Math.round(img.width / k), h = Math.round(img.height / k), out = new Uint8ClampedArray(w * h * 4), d = img.data;
+    for (let y = 0; y < h; y++) {
+      const y0 = Math.floor(y * k), y1 = Math.max(y0 + 1, Math.min(img.height, Math.floor((y + 1) * k)));
+      for (let x = 0; x < w; x++) {
+        const x0 = Math.floor(x * k), x1 = Math.max(x0 + 1, Math.min(img.width, Math.floor((x + 1) * k)));
+        let r = 0, g = 0, b = 0, n = 0;
+        for (let yy = y0; yy < y1; yy++) for (let xx = x0; xx < x1; xx++) { const i = (yy * img.width + xx) * 4; r += d[i]; g += d[i + 1]; b += d[i + 2]; n++; }
+        const o = (y * w + x) * 4; out[o] = r / n; out[o + 1] = g / n; out[o + 2] = b / n; out[o + 3] = 255;
+      }
+    }
+    return { data: out, width: w, height: h, scale: k };
+  }
+
+  // Connected blobs of one candy hue with a candy-like size and shape.
+  function blobs(im) {
+    const { width: W, height: H, data: d } = im, n = W * H, cls = new Uint8Array(n);
+    for (let i = 0; i < n; i++) { const [h, s, v] = hsv(d[i * 4], d[i * 4 + 1], d[i * 4 + 2]); cls[i] = hueClass(h, s, v); }
+    const seen = new Uint8Array(n), stack = new Int32Array(n), out = [], minS = Math.max(7, Math.min(W, H) * 0.012), maxS = Math.min(W, H) * 0.24;
+    for (let i = 0; i < n; i++) {
+      if (!cls[i] || seen[i]) continue;
+      const c = cls[i]; let sp = 0, x0 = W, x1 = 0, y0 = H, y1 = 0, area = 0; stack[sp++] = i; seen[i] = 1;
+      while (sp) {
+        const j = stack[--sp], x = j % W, y = (j / W) | 0; area++;
+        if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+        if (x > 0 && !seen[j - 1] && cls[j - 1] === c) { seen[j - 1] = 1; stack[sp++] = j - 1; }
+        if (x < W - 1 && !seen[j + 1] && cls[j + 1] === c) { seen[j + 1] = 1; stack[sp++] = j + 1; }
+        if (y > 0 && !seen[j - W] && cls[j - W] === c) { seen[j - W] = 1; stack[sp++] = j - W; }
+        if (y < H - 1 && !seen[j + W] && cls[j + W] === c) { seen[j + W] = 1; stack[sp++] = j + W; }
+      }
+      const w = x1 - x0 + 1, h = y1 - y0 + 1, a = w / h;
+      if (Math.max(w, h) < minS || Math.max(w, h) > maxS || a < 0.45 || a > 1.9 || area / (w * h) < 0.4) continue;
+      out.push({ x: (x0 + x1 + 1) / 2, y: (y0 + y1 + 1) / 2, w, h, c, s: Math.max(w, h) });
+    }
+    return out;
+  }
+
+  // Most common spacing between neighbouring blobs along one axis.
+  function pitches(bs, ax, ay) {
+    const ds = [];
+    for (const a of bs) for (const b of bs) {
+      const d = b[ax] - a[ax], s = Math.max(a.s, b.s);
+      if (d > 0.9 * s && d < 1.9 * s && Math.abs(b[ay] - a[ay]) < 0.2 * s && Math.min(a.s, b.s) > 0.6 * s) ds.push(d);
+    }
+    ds.sort((p, q) => p - q);
+    const peaks = [];
+    for (let i = 0; i < ds.length; i++) { let n = 0, sum = 0; for (let j = i; j < ds.length && ds[j] <= ds[i] * 1.06; j++) { n++; sum += ds[j]; } peaks.push([n, sum / n]); }
+    peaks.sort((p, q) => q[0] - p[0]);
+    const res = [];
+    for (const [n, p] of peaks) { if (res.every(r => Math.abs(r.p - p) > 0.05 * p)) res.push({ p, n }); if (res.length >= 4) break; }
+    return res;
+  }
+
+  // Robust fit of origin and pitch. With a fixed proportion k, height = k * width.
+  function fitGrid(inl, k, px, py) {
+    let ox = 0, oy = 0, w = inl.map(() => 1), res = 0;
+    for (let it = 0; it < 12; it++) {
+      let W = 0, si = 0, sj = 0, sx = 0, sy = 0;
+      inl.forEach((t, n) => { W += w[n]; si += w[n] * t.i; sj += w[n] * t.j; sx += w[n] * t.b.x; sy += w[n] * t.b.y; });
+      const mi = si / W, mj = sj / W, mx = sx / W, my = sy / W; let nx = 0, dx = 0, ny = 0, dy = 0;
+      inl.forEach((t, n) => { nx += w[n] * (t.i - mi) * (t.b.x - mx); dx += w[n] * (t.i - mi) ** 2; ny += w[n] * (t.j - mj) * (t.b.y - my); dy += w[n] * (t.j - mj) ** 2; });
+      if (k) { const den = dx + k * k * dy; if (den > 1e-6) px = (nx + k * ny) / den; py = k * px; }
+      else { if (dx > 1e-6) px = nx / dx; if (dy > 1e-6) py = ny / dy; }
+      ox = mx - px * mi; oy = my - py * mj; res = 0;
+      inl.forEach((t, n) => { const e = Math.hypot((t.b.x - ox - px * t.i) / px, (t.b.y - oy - py * t.j) / py); w[n] = 1 / (1 + (e / 0.025) ** 2); res += Math.min(1, e / 0.12); });
+    }
+    return { px, py, ox, oy, res: res / inl.length };
+  }
+
+  // Candidate lattices of candies as {x,y,pw,ph,cols,rows} in image pixels, strongest first, one per cell size.
+  function detectGrids(img) {
+    const im = shrink(img, 1400), bs = blobs(im);
+    if (bs.length < 5) return [];
+    const P = pitches(bs, 'x', 'y'), Q = pitches(bs, 'y', 'x');
+    const found = new Map();
+    const tryFit = (px, py) => {
+      if (py / px < 0.82 || py / px > 1.22) return;
+      const cand = bs.filter(b => b.s > 0.62 * px && b.s < 1.12 * Math.max(px, py));
+      for (const a of cand) {
+        let inl = cand.map(b => ({ b, i: Math.round((b.x - a.x) / px), j: Math.round((b.y - a.y) / py) }))
+          .filter(t => Math.abs(t.i) <= 12 && Math.abs(t.j) <= 12 && Math.abs(t.b.x - a.x - t.i * px) < 0.16 * px && Math.abs(t.b.y - a.y - t.j * py) < 0.16 * py);
+        // keep only the connected cluster (neighbours at most 2 cells away)
+        const keep = new Set([inl.find(t => t.b === a)]); let grew = true;
+        while (grew) { grew = false; for (const t of inl) if (!keep.has(t)) for (const k of keep) if (Math.abs(t.i - k.i) <= 2 && Math.abs(t.j - k.j) <= 2) { keep.add(t); grew = true; break; } }
+        inl = [...keep];
+        let score = 0;
+        for (const t of inl) score += 1 - 12 * (((t.b.x - a.x - t.i * px) / px) ** 2 + ((t.b.y - a.y - t.j * py) / py) ** 2);
+        const size = Math.round(Math.log(px) / 0.12), old = found.get(size);
+        if (inl.length >= 5 && (!old || score > old.score)) found.set(size, { inl, px, py, score });
+      }
+    };
+    // The game draws cells with a few fixed proportions (current app 1.087, web 0.921, old web 0.887),
+    // which rescues boards where blockers hide most neighbouring candies.
+    for (const p of P) { for (const q of Q) tryFit(p.p, q.p); for (const k of [1.087, 0.921, 0.887]) tryFit(p.p, p.p * k); }
+    for (const q of Q) for (const k of [1.087, 0.921, 0.887]) tryFit(q.p / k, q.p);
+    return [...found.values()].sort((a, b) => b.score - a.score).slice(0, 5).map(best => toGrid(best, img, im)).filter(Boolean);
+  }
+  function toGrid(best, img, im) {
+    let fit = null;
+    for (const k of [1.087, 0.921, 0.887, 0]) { // the unconstrained fit must be clearly better to win
+      const f = fitGrid(best.inl, k, best.px, best.py), cost = f.res + (k ? 0 : 0.35);
+      if (!fit || cost < fit.cost) fit = { ...f, cost };
+    }
+    if (fit.py / fit.px < 0.8 || fit.py / fit.px > 1.25) return null;
+    const fx = { p: fit.px, o: fit.ox }, fy = { p: fit.py, o: fit.oy };
+    let i0 = Infinity, i1 = -Infinity, j0 = Infinity, j1 = -Infinity;
+    for (const t of best.inl) { i0 = Math.min(i0, t.i); i1 = Math.max(i1, t.i); j0 = Math.min(j0, t.j); j1 = Math.max(j1, t.j); }
+    const ky = img.height / im.height, kx = img.width / im.width;
+    return { x: (fx.o + (i0 - 0.5) * fx.p) * kx, y: (fy.o + (j0 - 0.5) * fy.p) * ky, pw: fx.p * kx, ph: fy.p * ky, cols: i1 - i0 + 1, rows: j1 - j0 + 1, hits: best.inl.length };
+  }
+
+  // Grow the grid over rows/columns that hold only blockers. classify(img,grid,r,c) -> true if the cell is part of a board.
+  function extendGrid(img, g, isPiece) {
+    g = { ...g };
+    // How many board pieces lie on the line `far` cells beyond an edge.
+    const count = (side, far) => {
+      let hit = 0; const vert = side === 'T' || side === 'B', n = vert ? g.cols : g.rows;
+      for (let k = 0; k < n; k++) {
+        const r = side === 'T' ? -far : side === 'B' ? g.rows - 1 + far : k, c = side === 'L' ? -far : side === 'R' ? g.cols - 1 + far : k, x = g.x + c * g.pw, y = g.y + r * g.ph;
+        if (x < -0.1 * g.pw || y < -0.1 * g.ph || x + g.pw > img.width + 0.1 * g.pw || y + g.ph > img.height + 0.1 * g.ph) continue;
+        if (isPiece(img, g, r, c)) hit++;
+      }
+      return hit;
+    };
+    const grow = (side, n) => { if (side === 'T') { g.y -= n * g.ph; g.rows += n; } else if (side === 'B') g.rows += n; else if (side === 'L') { g.x -= n * g.pw; g.cols += n; } else g.cols += n; };
+    for (let guard = 0, grew = true; grew && guard < 14; guard++) {
+      grew = false;
+      for (const side of ['T', 'B', 'L', 'R']) {
+        const size = side === 'T' || side === 'B' ? g.rows : g.cols;
+        if (size < 11 && count(side, 1) >= 2) { grow(side, 1); grew = true; }
+        else if (size < 10 && count(side, 2) >= 4) { grow(side, 2); grew = true; } // detached strip or island
+      }
+    }
+    return g;
+  }
+
+  // ---------- cell features ----------
+  const N = 14; // each cell becomes N x N averaged RGB samples
+  function patch(img, g, r, c, jx = 0, jy = 0, zoom = 1) {
+    const out = new Float32Array(N * N * 3), { data: d, width: W, height: H } = img;
+    const pw = g.pw * zoom, ph = g.ph * zoom, x0 = g.x + (c + 0.5 + jx) * g.pw - pw / 2, y0 = g.y + (r + 0.5 + jy) * g.ph - ph / 2, sx = pw / N, sy = ph / N;
+    const kx = Math.max(1, Math.min(4, Math.round(sx))), ky = Math.max(1, Math.min(4, Math.round(sy)));
+    for (let j = 0, o = 0; j < N; j++) for (let i = 0; i < N; i++, o += 3) {
+      let R = 0, G = 0, B = 0;
+      for (let b = 0; b < ky; b++) for (let a = 0; a < kx; a++) {
+        const x = Math.min(W - 1, Math.max(0, Math.floor(x0 + (i + (a + 0.5) / kx) * sx))), y = Math.min(H - 1, Math.max(0, Math.floor(y0 + (j + (b + 0.5) / ky) * sy)));
+        const q = (y * W + x) * 4; R += d[q]; G += d[q + 1]; B += d[q + 2];
+      }
+      const n = kx * ky; out[o] = R / n; out[o + 1] = G / n; out[o + 2] = B / n;
+    }
+    return out;
+  }
+
+  // ---------- recogniser ----------
+  let net = null;
+  function unpack(layers) {
+    const bytes = b => { const t = typeof atob === 'function' ? atob(b) : Buffer.from(b, 'base64').toString('binary'), u = new Uint8Array(t.length); for (let i = 0; i < t.length; i++) u[i] = t.charCodeAt(i); return u; };
+    return layers.map(l => { const u = bytes(l.b64); if (!l.scale) return new Float32Array(u.buffer); const q = new Int8Array(u.buffer), f = new Float32Array(q.length); for (let i = 0; i < q.length; i++) f[i] = q[i] * l.scale; return f; });
+  }
+  function load(model) { net = { ...model, L: unpack(model.layers) }; }
+  function dense(x, W, b, relu) { const n = x.length, m = b.length, y = Float32Array.from(b); for (let i = 0; i < n; i++) { const v = x[i]; if (v) for (let j = 0, o = i * m; j < m; j++) y[j] += v * W[o + j]; } if (relu) for (let j = 0; j < m; j++) if (y[j] < 0) y[j] = 0; return y; }
+  function infer(p) {
+    const x = new Float32Array(p.length); for (let i = 0; i < p.length; i++) x[i] = p[i] / 127.5 - 1;
+    const L = net.L, o = dense(dense(dense(x, L[0], L[1], true), L[2], L[3], true), L[4], L[5], false), res = []; let s = 0;
+    for (const k of net.heads) { let mx = -Infinity, at = 0, z = 0; for (let i = 0; i < k; i++) if (o[s + i] > mx) { mx = o[s + i]; at = i; } for (let i = 0; i < k; i++) z += Math.exp(o[s + i] - mx); res.push([at, 1 / z]); s += k; }
+    return res;
+  }
+  // -> {p, lock, conf} using the engine's piece codes
+  const KIND = { hole: 255, bomb: 56, F1: 65, F2: 66, F3: 67, F4: 68, F5: 69, swirl: 73, machine: 113, chocolate: 81, ingredient: 121, ribbon: 66, gum: 138, bubbles: 113, jelly: 255, W1: 89, W2: 90, W3: 91, W4: 92, citrus: 66 }, COLOR = { r: 1, o: 2, y: 3, g: 4, b: 5, p: 6 };
+  function decode(res) { // `kind` also names two pictures that only appear as goals: jelly, and bubbles from a machine
+    const [k, c, sp, l] = res, kind = net.kinds[k[0]]; let p = KIND[kind], conf = k[1];
+    if (kind === 'candy') { p = sp[0] * 8 + COLOR[net.colors[c[0]]]; conf = Math.min(conf, c[1], sp[1]); }
+    const lock = kind === 'hole' ? 0 : Math.min(2, l[0]); if (kind !== 'hole') conf = Math.min(conf, l[1]);
+    return { p, lock, conf, kind, sure: [k[1], c[1], sp[1]] };
+  }
+  // Cells the user corrected are remembered as small pictures and win over the network when they look the same.
+  function nearest(p, lessons) { let best = null, bd = 9; for (const e of lessons) { let d = 0; const lim = bd * p.length; for (let i = 0; i < p.length && d < lim; i++) d += Math.abs(p[i] - e.v[i]); d /= p.length; if (d < bd) { bd = d; best = e; } } return best && { p: best.p, lock: best.lock, conf: 1, taught: true }; }
+  // Jelly layers, from the colour of the tile's rim behind the candy: pale lavender = 2, dull glass = 1, bare tile = 0.
+  // (Checked against level goals: a board of 65 pale squares asks for 130, one of 73 dull squares asks for 73.)
+  // Jelly shows only in the rim of a square, around the candy. Count how much of the rim is pale lavender (two layers),
+  // dull glass (one layer) or neither.
+  function jellyAt(img, g, r, c) {
+    const d = img.data; let n = 0, pale = 0, dull = 0;
+    for (let k = 0; k < 17; k++) {
+      const u = 0.06 + 0.055 * k;
+      for (const [fx, fy] of [[u, 0.07], [u, 0.93], [0.07, u], [0.93, u]]) {
+        const x = Math.round(g.x + (c + fx) * g.pw), y = Math.round(g.y + (r + fy) * g.ph); if (x < 0 || y < 0 || x >= img.width || y >= img.height) continue;
+        const i = (y * img.width + x) * 4, [h, s, v] = hsv(d[i], d[i + 1], d[i + 2]); n++;
+        if (v > 0.8 && s < 0.36) pale++; else if (h >= 225 && h <= 262 && v > 0.53 && v <= 0.8 && s < 0.4) dull++;
+      }
+    }
+    if (n < 20) return 0;
+    return pale / n >= 0.45 ? 2 : (pale + dull) / n >= 0.45 ? 1 : 0;
+  }
+  const rimVisible = c => !c.lock && c.p < 64 && c.p >> 3 !== 3;
+  // Frosting, swirls, locks and wrappers hide the tile. If practically every square we can see has jelly, the hidden ones do too.
+  // `under` carries that answer through the level, because by the end most visible jelly is gone.
+  function hiddenJelly(cells, under) {
+    const seen = cells.filter(c => c.p !== 255 && rimVisible(c)), n = [0, 0, 0]; for (const c of seen) n[c.jelly]++;
+    if (seen.length >= 8 && n[1] + n[2] >= 0.85 * seen.length) return n[1] > 0.15 * n[2] ? 1 : 2;
+    return seen.length && n[1] + n[2] === 0 && !cells.some(c => c.p !== 255 && !rimVisible(c)) ? 0 : under || 0;
+  }
+  const look = v => decode(infer(v)); // what a square's picture says on its own, before any corrections
+  const apart = (a, b) => { let d = 0; for (let i = 0; i < a.length; i++) d += Math.abs(a[i] - b[i]); return d / a.length; };
+  function readCell(img, g, r, c, lessons) { const v = patch(img, g, r, c); return { ...((lessons && lessons.length && nearest(v, lessons)) || decode(infer(v))), v }; }
+  // How busy a square's picture is. Gaps in a board are smooth; a piece the network has never seen is not, even when it calls it a gap.
+  function busy(v) { let q = 0; for (let j = 2; j < N - 2; j++) for (let i = 2; i < N - 2; i++) for (let c = 0; c < 3; c++) { const k = (j * N + i) * 3 + c; q += Math.abs(v[k] - v[k + 3]) + Math.abs(v[k] - v[k + N * 3]); } return q / ((N - 4) * (N - 4) * 6); }
+  const strange = q => q.p === 255 && !q.taught && q.conf < 0.982 && busy(q.v) > 11 /* art it has learned to ignore, like the gift box, scores higher */;
+  function readBoard(img, g, lessons) {
+    const cells = [];
+    for (let r = 0; r < g.rows; r++) for (let c = 0; c < g.cols; c++) { const q = readCell(img, g, r, c, lessons); q.jelly = q.p !== 255 && rimVisible(q) ? jellyAt(img, g, r, c) : 0; cells.push(q); }
+    const odd = cells.filter(strange); if (odd.length > 2) for (const q of odd) { q.conf = Math.min(q.conf, 0.3); q.strange = true; } // say "not sure" instead of leaving pieces out; one or two are usually decoration
+    return cells;
+  }
+  const looksPlayable = (img, g, r, c, min = 0.75) => { const q = decode(infer(patch(img, g, r, c))); return q.p !== 255 && q.conf > min; };
+  const clearlyPlayable = (img, g, r, c) => looksPlayable(img, g, r, c, 0.87); // adding an edge row needs stronger evidence
+
+  // Whole pipeline: for each candidate lattice, grow it over blocker-only rows and trim empty edges,
+  // then keep the one whose squares cover the most screen with pieces we recognise.
+  function findBoard(img) {
+    let best = null, top = 0;
+    for (const start of detectGrids(img)) {
+      const g = extendGrid(img, start, clearlyPlayable), hit = [];
+      for (let r = 0; r < g.rows; r++) for (let c = 0; c < g.cols; c++) hit.push(looksPlayable(img, g, r, c));
+      const W = g.cols, row = r => { let n = 0; for (let c = 0; c < W; c++) n += hit[r * W + c]; return n; }, col = c => { let n = 0; for (let r = 0; r * W < hit.length; r++) n += hit[r * W + c]; return n; };
+      let r0 = 0, r1 = g.rows - 1, c0 = 0, c1 = W - 1; while (r0 < r1 && !row(r0)) r0++; while (r1 > r0 && !row(r1)) r1--; while (c0 < c1 && !col(c0)) c0++; while (c1 > c0 && !col(c1)) c1--;
+      const n = hit.reduce((a, b) => a + b, 0), cols = c1 - c0 + 1, rows = r1 - r0 + 1, area = n * g.pw * g.ph;
+      if (cols < 3 || rows < 3 || n < 12 || area <= top) continue; // anything smaller is scenery or a half-covered board
+      top = area; best = { ...g, x: g.x + c0 * g.pw, y: g.y + r0 * g.ph, cols, rows };
+    }
+    return best && widen(img, best);
+  }
+  // The game centres its board on the phone. If what was found sits to one side, there are pieces on the other side that weren't recognised.
+  function widen(img, g) {
+    const across = img.width / g.pw; if (img.width / img.height > 0.62 || across < 8.4 || across > 10.6) return g; // only when the picture is just the phone
+    const left = g.x / g.pw, right = across - left - g.cols, n = Math.round(Math.abs(left - right)); if (n < 1 || g.cols + n > 9 || Math.min(left, right) < -0.2) return g;
+    const w = { ...g, cols: g.cols + n, x: left > right ? g.x - n * g.pw : g.x }; let seen = 0;
+    for (let r = 0; r < w.rows; r++) for (let c = 0; c < n; c++) { const v = patch(img, w, r, left > right ? c : g.cols + c), q = decode(infer(v)); if ((q.p !== 255 && q.conf > 0.6) || busy(v) > 11) seen++; }
+    return seen > 2 ? w : g;
+  }
+
+  return { hsv, hueClass, shrink, blobs, detectGrids, extendGrid, patch, unpack, load, infer, readBoard, findBoard, jellyAt, rimVisible, hiddenJelly, look, apart, busy, N };
+})();
+if (typeof module !== 'undefined') module.exports = Vision;

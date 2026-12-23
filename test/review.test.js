@@ -1,0 +1,40 @@
+const test = require('node:test'), assert = require('node:assert'), E = require('../src/engine.js'), R = require('../src/review.js');
+const snap = s => ({ at: '', rows: s.rows, cols: s.cols, p: [...s.p], lock: [...s.lock], jelly: [...s.jelly], target: [...s.target] });
+const deal = (seed, rows = 9, cols = 9, k = 5) => { const r = E.rngFrom(seed), s = E.makeState(rows, cols); for (let i = 0; i < s.p.length; i++) do s.p[i] = 1 + (r() * k | 0); while (E.hasMatch(s)); return s; };
+const after = (s, m, fish, seed = 5) => { const r = E.rngFrom(seed), t = E.clone(s); E.play(t, m, E.options(s, { fishFromSquare: fish }), r, () => 1 + (r() * 5 | 0)); return t; };
+
+test('finds the move that was played', () => {
+  let right = 0, wrong = 0, n = 0;
+  for (let g = 0; g < 12; g++) { const s = deal(g + 1), L = E.legalMoves(s, E.options(s)); for (const m of L) { n++; const q = R.identify(snap(s), snap(after(s, m, true, g + 9))); if (!q) continue; if ((q.a === m.a && q.b === m.b) || (q.a === m.b && q.b === m.a)) right++; else wrong++; } }
+  assert.ok(right > 0.7 * n, `${right}/${n}`); assert.ok(wrong < 0.06 * n, `${wrong}/${n} wrong`);
+});
+test('a hint settles near ties, and seldom claims a move that was not played', () => {
+  let yes = 0, n = 0, lie = 0;
+  for (let g = 0; g < 10; g++) { const s = deal(g + 1), L = E.legalMoves(s, E.options(s)); L.forEach((m, k) => { const b = snap(after(s, m, true, g + 9)), hint = L[(k + 5) % L.length], q = R.identify(snap(s), b, m), w = R.identify(snap(s), b, hint); n++; yes += !!q && q.a === m.a && q.b === m.b; lie += !!w && w.a === hint.a && w.b === hint.b && hint !== m; }); }
+  assert.ok(yes > 0.8 * n, `${yes}/${n}`); assert.ok(lie < 0.08 * n, `${lie}/${n} wrong`);
+});
+test('says nothing when two different boards share no move', () => assert.equal(R.identify(snap(deal(1)), snap(deal(2))), null));
+test('learns over a game whether squares make a fish', () => {
+  const tally = { right: 0, wrong: 0, open: 0 };
+  for (const fish of [true, false]) for (let g = 1; g <= 14; g++) {
+    const r = E.rngFrom(g * 31), o = E.options(deal(g), { fishFromSquare: fish }); let s = deal(g), prev = null, yes = 0, no = 0;
+    for (let k = 0; k < 25; k++) { const t = snap(s), q = R.follow(prev, t); prev = t; yes += q.fish > 0; no += q.fish < 0; const L = E.legalMoves(s, o); if (!L.length) break; s = after(s, L[r() * L.length | 0], fish, g * 100 + k); }
+    const v = R.fishRule(yes, no); tally[v === null ? 'open' : v === fish ? 'right' : 'wrong']++;
+  }
+  assert.equal(tally.wrong, 0, JSON.stringify(tally)); assert.ok(tally.right >= 9, JSON.stringify(tally));
+});
+test('tells the same turn, the next turn and a new level apart', () => {
+  const s = deal(3), t = after(s, E.legalMoves(s, E.options(s))[0], true), step = (a, b, away) => R.follow(a && snap(a), snap(b), away).step;
+  assert.equal(step(null, s), 'new'); assert.equal(step(s, s), 'same'); assert.equal(step(s, t), 'next'); assert.equal(step(t, t, true), 'same', 'a popup does not end the level');
+  assert.equal(step(t, deal(77), true), 'new', 'new board after being away'); assert.equal(step(t, deal(78, 7, 8)), 'new', 'different size');
+});
+test('a corrected square is still the same turn', () => { const s = deal(4), t = E.clone(s); t.p[0] = E.T.FROST + 1; assert.equal(R.follow(snap(s), snap(t)).step, 'same'); });
+test('a jump in moves left starts a new level', () => {
+  const s = snap(deal(4)), m = n => ({ ...s, movesLeft: n }); assert.equal(R.follow(m(2), m(7)).step, 'same'); assert.equal(R.follow(m(7), m(23)).step, 'new');
+  const u = { ...m(6), p: [...s.p] }; u.p[0] = u.p[0] % 5 + 1; assert.equal(R.follow(m(7), u).step, 'next', 'the game counted a move'); assert.equal(R.follow(m(7), m(6)).step, 'same', 'the counter can change before the board does');
+});
+test('nothing is stored or sent, and only the recorder takes pictures', () => {
+  const fs = require('node:fs'), read = f => fs.readFileSync(__dirname + '/../src/' + f, 'utf8'), rest = ['app.js', 'review.js', 'vision.js', 'header.js', 'engine.js', 'index.html'].map(read).join('\n'), all = rest + read('recorder.js');
+  for (const w of ['setItem', 'indexedDB', 'sessionStorage', 'document.cookie', 'caches.', 'fetch(', 'XMLHttpRequest', 'sendBeacon', 'WebSocket', 'MediaRecorder']) assert.ok(!all.includes(w), w);
+  assert.ok(!/toDataURL|toBlob/.test(rest));
+});

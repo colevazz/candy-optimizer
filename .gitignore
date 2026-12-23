@@ -1,0 +1,6 @@
+candy-optimizer.html
+__pycache__/
+candy-game-*.json
+*.png
+*.jpg
+.DS_Store
