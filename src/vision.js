@@ -154,9 +154,9 @@ const Vision = (() => {
     for (let guard = 0, grew = true; grew && guard < 14; guard++) {
       grew = false;
       for (const side of ['T', 'B', 'L', 'R']) {
-        const size = side === 'T' || side === 'B' ? g.rows : g.cols;
-        if (size < 11 && (count(side, 1) >= 2 || tip(side))) { grow(side, 1); grew = true; }
-        else if (size < 10 && count(side, 2) >= 4) { grow(side, 2); grew = true; } // detached strip or island
+        const tall = side === 'T' || side === 'B', size = tall ? g.rows : g.cols, most = tall ? 11 : 9; // the game's boards are never wider than nine
+        if (size < most && (count(side, 1) >= 2 || tip(side))) { grow(side, 1); grew = true; }
+        else if (size < most - 1 && count(side, 2) >= 4) { grow(side, 2); grew = true; } // detached strip or island
       }
     }
     return g;
@@ -226,15 +226,20 @@ const Vision = (() => {
   // `under` carries that answer through the level, because by the end most visible jelly is gone.
   function hiddenJelly(cells, under) {
     const seen = cells.filter(c => c.p !== 255 && rimVisible(c)), n = [0, 0, 0]; for (const c of seen) n[c.jelly]++;
-    if (seen.length >= 8 && n[1] + n[2] >= 0.85 * seen.length) return n[1] > 0.15 * n[2] ? 1 : 2;
+    if (seen.length >= 8 && n[1] + n[2] >= 0.85 * seen.length) return under === 2 || n[1] <= 0.15 * n[2] ? 2 : 1; // two layers stay two: only the ones in sight get hit
     return seen.length && n[1] + n[2] === 0 && !cells.some(c => c.p !== 255 && !rimVisible(c)) ? 0 : under || 0;
+  }
+  // The game counts every layer, in sight or not, so what is missing from sight is under the pieces that hide their square.
+  function countedJelly(jelly, hides, count, under) {
+    let shown = 0, n = 0; jelly.forEach((j, i) => { if (hides[i]) n++; else shown += j; }); if (n < 4) return under;
+    const each = (count - shown) / n; return each < -0.3 || each > 2.5 ? under : Math.abs(each - under) < 0.65 ? under : Math.max(0, Math.min(2, Math.round(each)));
   }
   const look = v => decode(infer(v)); // what a square's picture says on its own, before any corrections
   const apart = (a, b) => { let d = 0; for (let i = 0; i < a.length; i++) d += Math.abs(a[i] - b[i]); return d / a.length; };
   function readCell(img, g, r, c, lessons) { const v = patch(img, g, r, c); return { ...((lessons && lessons.length && nearest(v, lessons)) || decode(infer(v))), v }; }
   // How busy a square's picture is. Gaps in a board are smooth; a piece the network has never seen is not, even when it calls it a gap.
   function busy(v) { let q = 0; for (let j = 2; j < N - 2; j++) for (let i = 2; i < N - 2; i++) for (let c = 0; c < 3; c++) { const k = (j * N + i) * 3 + c; q += Math.abs(v[k] - v[k + 3]) + Math.abs(v[k] - v[k + N * 3]); } return q / ((N - 4) * (N - 4) * 6); }
-  const strange = q => q.p === 255 && !q.taught && q.conf < 0.982 && busy(q.v) > 11 /* art it has learned to ignore, like the gift box, scores higher */;
+  const strange = q => q.p === 255 && !q.taught && q.conf < 0.95 && busy(q.v) > 11 /* art it has learned to ignore, like the gift box, scores higher */;
   function readBoard(img, g, lessons) {
     const cells = [];
     for (let r = 0; r < g.rows; r++) for (let c = 0; c < g.cols; c++) { const q = readCell(img, g, r, c, lessons); q.jelly = q.p !== 255 && rimVisible(q) ? jellyAt(img, g, r, c) : 0; cells.push(q); }
@@ -268,6 +273,6 @@ const Vision = (() => {
     return seen > 2 ? w : g;
   }
 
-  return { hsv, hueClass, shrink, blobs, detectGrids, extendGrid, patch, unpack, load, infer, readBoard, findBoard, jellyAt, rimVisible, hiddenJelly, look, apart, busy, N };
+  return { hsv, hueClass, shrink, blobs, detectGrids, extendGrid, patch, unpack, load, infer, readBoard, findBoard, jellyAt, rimVisible, hiddenJelly, countedJelly, look, apart, busy, N };
 })();
 if (typeof module !== 'undefined') module.exports = Vision;

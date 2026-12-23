@@ -52,3 +52,11 @@ test('extra moves bought after running out carry the same level on', () => {
   assert.equal(R.follow(a, left, true).step, 'next'); const again = { ...a, p: [...a.p], movesLeft: 19 }; again.p[3] = E.T.FROST + 2; assert.equal(R.follow(a, again, true).step, 'new', 'a new try has everything back');
   assert.equal(R.follow({ ...a, movesLeft: 9 }, { ...left, movesLeft: 25 }, true).step, 'new', 'moves are only bought at the end');
 });
+test('a long cascade that hides the board does not split the level', () => {
+  const s = E.makeState(4, 5); s.p.forEach((_, i) => { s.p[i] = 1 + i % 5; }); s.p[0] = s.p[1] = s.p[2] = E.T.FROST + 2; const a = { ...snap(s), movesLeft: 7 }, t = { ...a, movesLeft: 6, p: a.p.map((p, i) => (i < 1 ? E.T.FROST + 1 : 1 + (i * 3 + 2) % 5)) };
+  assert.equal(R.follow(a, t, true).step, 'next'); const other = { ...t, p: [...t.p] }; other.p[9] = E.T.FROST + 3; assert.equal(R.follow(a, other, true).step, 'new', 'another level with other frosting');
+});
+test('jelly nobody can see follows from the game’s own count', () => {
+  const V = require('../src/vision.js'), jelly = [2, 2, 1, 0, 0, 0, 0, 0], hides = [0, 0, 0, 1, 1, 1, 1, 1].map(Boolean);
+  assert.equal(V.countedJelly(jelly, hides, 15, 1), 2); assert.equal(V.countedJelly(jelly, hides, 10, 2), 1); assert.equal(V.countedJelly(jelly, hides, 13, 2), 2, 'a counter that lags a little changes nothing'); assert.equal(V.countedJelly(jelly, hides, 90, 2), 2, 'a misread count is ignored');
+});

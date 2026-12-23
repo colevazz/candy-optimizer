@@ -4,7 +4,7 @@
   try { for (const k of Object.keys(localStorage)) if (k.startsWith('candyopt.')) localStorage.removeItem(k); } catch { /* storage is blocked, so there is nothing to clear */ }
   const video = $('video'), view = $('view'), full = document.createElement('canvas'), crop = document.createElement('canvas');
   const HEX = ['', '#e8262a', '#ff8a1c', '#ffd21a', '#2fb52f', '#2f7cf6', '#b13cf0'], NAMES = ['', 'red', 'orange', 'yellow', 'green', 'blue', 'purple'];
-  const APP = 13;
+  const APP = 14;
   const S = { source: null, image: null, grid: null, manual: false, cells: null, state: null, key: '', seen: 0, solved: '', result: null, pick: 0, marks: {}, busy: false, job: 0, lost: 0, odd: 0, lastFind: 0, first: 0, was: null, moved: 0, show: false, drag: null, box: null, held: null, trouble: null, sum: 0, still: 0, asked: 0, prev: null, fishYes: 0, fishNo: 0, movesLeft: null, lessons: [] };
 
   let F = null; // the square being corrected
@@ -74,7 +74,7 @@
     if (h.same < 1 && S.source === 'live') return false;
     h.goals = goals; h.live = now; let changed = false;
     if (q.moves !== null && q.moves !== h.moves) { const n = h.moves; h.moves = q.moves; if (S.movesLeft !== q.moves) { setMoves(q.moves); if (n === null || q.moves <= 3) changed = true; } } // the count only steers the last few moves
-    if (h.steady || S.source !== 'live') { const need = {}; for (const k of goals) if (k.goal) need[k.goal] = need[k.goal] === null || k.count === null ? null : (need[k.goal] || 0) + k.count; h.need = need; h.balls = goals.reduce((n, k) => n + (k.balls && k.count || 0), 0); }
+    if (h.steady || S.source !== 'live') { const need = {}; for (const k of goals) if (k.goal) need[k.goal] = need[k.goal] === null || k.count === null ? null : (need[k.goal] || 0) + k.count; h.need = need; if (need.jelly && S.seen > 1 && S.state) S.under = V.countedJelly([...S.state.jelly], S.cells.map(c => c.p !== E.HOLE && !V.rimVisible(c)), need.jelly, S.under); h.balls = goals.reduce((n, k) => n + (k.balls && k.count || 0), 0); }
     if (set !== h.applied && (h.same > 1 || S.source !== 'live')) { h.applied = set; prefs.goals = [...new Set(goals.map(k => k.goal).filter(Boolean))]; prefs.colors = [...new Set(goals.map(k => k.color).filter(Boolean))]; goalUI(); changed = true; }
     headUI(q); return changed;
   }
@@ -155,7 +155,7 @@
       if (c.p !== E.HOLE && c.conf > 0.7 && (S.source !== 'live' || (S.last && S.last[i] === c.p))) S.ever[i] = 1; // seen there twice in a row: a candy flying past a gap doesn't make it a square
       // a square that held something before is empty now, not a gap in the board
       st.p[i] = c.conf < 0.4 ? E.UNKNOWN : c.p === E.HOLE && S.ever[i] && !c.taught ? E.EMPTY : c.p;
-      st.lock[i] = c.lock; st.jelly[i] = c.p === E.HOLE ? 0 : c.jelly; st.target[i] = k.target ? 1 : 0;
+      st.lock[i] = c.lock; st.jelly[i] = c.p !== E.HOLE ? c.jelly : st.p[i] === E.EMPTY && prefs.goals.includes('jelly') ? V.jellyAt(im, S.local, i / g.cols | 0, i % g.cols) : 0; st.target[i] = k.target ? 1 : 0;
     });
     S.last = S.cells.map(c => c.p); S.state = st; return st.p.join() + '|' + st.lock.join('') + st.jelly.join('') + st.target.join('');
   }
@@ -200,6 +200,7 @@
     if (S.source === 'live' && covered(S.state)) { status('Something is covering part of the board.'); return; }
     const ready = E.hasMatch(S.state) || falling(S.state); // three in a row or a gap at the top: candies are still falling, or a square was misread
     S.odd = ready ? S.odd + 1 : 0; if (S.source === 'live' && ready && S.odd < 8) { status('Waiting for the candies to settle…'); return; }
+    if (S.source === 'live' && S.odd >= 8 && S.prev && S.key !== S.forgot && !Object.keys(S.marks).length && R.follow(S.prev, snap(), S.away).step === 'new') { forget(); S.forgot = S.key; return; } // the “gaps” may be squares the last level had
     S.misread = E.hasMatch(S.state); S.solved = S.key; S.solvedP = S.state.p.slice(); if (S.source === 'live' && !ready) follow(); S.busy = true; S.asked = performance.now(); S.result = null; S.job++; const opt = solveOptions(); team.forEach((w, k) => w.postMessage({ id: S.job, state: S.state, opt: { ...opt, seed: 12345 + k * 1000003 } })); render();
   }
   function analyse() { if (!S.manual) { const g = find(); if (!g) { S.grid = null; status('I couldn’t find a board in that picture. Use “Set board by hand”.', true); draw(); return; } if (!S.grid || g.x !== S.grid.x || g.cols !== S.grid.cols) adopt(g); } S.key = read(); if (lookUp()) S.key = read(); else headUI(); stale(); solveIfNeeded(); draw(); }
@@ -257,9 +258,12 @@
   }
 
   // ---- what changed since the last board (only that one board is kept, in memory) ----
+  const snap = () => { const st = S.state; return { rows: st.rows, cols: st.cols, p: st.p.slice(), lock: st.lock.slice(), jelly: st.jelly.slice(), target: st.target.slice(), movesLeft: S.head && S.head.live ? S.head.moves : S.movesLeft }; };
+  const forget = () => { S.ever = {}; S.bare = null; S.under = 0; S.level = null; S.key = read(); }; // a new level: which squares exist is its own, even if the last one had the same size
   function follow() { // called once per settled board, just before asking for its best move
-    const st = S.state, shown = S.head && S.head.live, t = { rows: st.rows, cols: st.cols, p: st.p.slice(), lock: st.lock.slice(), jelly: st.jelly.slice(), target: st.target.slice(), movesLeft: shown ? S.head.moves : S.movesLeft };
+    const shown = S.head && S.head.live; let t = snap();
     const had = S.prev, { step, fish } = R.follow(had, t, S.away); S.away = false;
+    if (step === 'new' && had && S.source === 'live' && !Object.keys(S.marks).length) { forget(); S.solved = S.key; S.solvedP = S.state.p.slice(); t = snap(); }
     if (!S.bare) S.bare = S.cells.map((c, i) => c.p === E.HOLE && c.conf > 0.9 && !S.ever[i]); // the level's first settled board shows where its gaps are
     if (step === 'new') S.fishYes = S.fishNo = 0; if (fish > 0) S.fishYes++; if (fish < 0) S.fishNo++;
     if (fish && prefs.auto) { const rule = R.fishRule(S.fishYes, S.fishNo); if (rule !== null) prefs.fish = $('fish').checked = rule; }
