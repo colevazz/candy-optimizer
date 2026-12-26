@@ -58,5 +58,18 @@ test('a long cascade that hides the board does not split the level', () => {
 });
 test('jelly nobody can see follows from the game’s own count', () => {
   const V = require('../src/vision.js'), jelly = [2, 2, 1, 0, 0, 0, 0, 0], hides = [0, 0, 0, 1, 1, 1, 1, 1].map(Boolean);
-  assert.equal(V.countedJelly(jelly, hides, 15, 1), 2); assert.equal(V.countedJelly(jelly, hides, 10, 2), 1); assert.equal(V.countedJelly(jelly, hides, 13, 2), 2, 'a counter that lags a little changes nothing'); assert.equal(V.countedJelly(jelly, hides, 90, 2), 2, 'a misread count is ignored');
+  assert.equal(V.countedJelly(jelly, hides, 15, 1), 2); assert.equal(V.countedJelly(jelly, hides, 10, 2), 1); assert.equal(V.countedJelly(jelly, hides, 13, 2), 2, 'a counter that lags a little changes nothing'); assert.equal(V.countedJelly(jelly, hides, 90, 2), null, 'a misread count is ignored'); assert.equal(V.countedJelly([...Array(14).fill(2), ...Array(67).fill(0)], Array.from({ length: 81 }, (_, i) => i > 13), 95, 2), 1, 'double in sight, single under the rest (level 357)');
+});
+// A board drawn with plain colours: `paint` fills part of a square.
+const drawn = () => { const g = { x: 10, y: 10, pw: 40, ph: 44, rows: 5, cols: 3 }, w = 140, h = 240, img = { width: w, height: h, data: new Uint8ClampedArray(w * h * 4).fill(90) }; return { g, img, paint: (r, c, u0, v0, u1, v1, [a, b, d]) => { for (let y = Math.round(g.y + (r + v0) * g.ph); y < g.y + (r + v1) * g.ph; y++) for (let x = Math.round(g.x + (c + u0) * g.pw); x < g.x + (c + u1) * g.pw; x++) { const i = (y * w + x) * 4; img.data[i] = a; img.data[i + 1] = b; img.data[i + 2] = d; } } }; };
+test('the frame tells domes, swirl domes, portals and plain gaps apart', () => {
+  const V = require('../src/vision.js'), { g, img, paint } = drawn(), cells = Array.from({ length: 15 }, (_, i) => ({ p: [4, 6, 7, 8].includes(i) ? 255 : 1 }));
+  for (const c of [0, 1]) { paint(2, c, 0, 0.92, 1, 1.1, [20, 150, 180]); paint(2, c, 0.1, 0.3, 0.9, 0.92, [240, 240, 250]); } paint(2, 1, 0.35, 0.55, 0.65, 0.8, [40, 40, 45]); paint(3, 2, 0.1, -0.1, 0.9, -0.03, [250, 250, 255]); paint(3, 2, 0.1, -0.03, 0.9, 0.06, [40, 30, 50]);
+  assert.equal(V.domeAt(img, g, 2, 0), 1); assert.equal(V.domeAt(img, g, 2, 1), 2); assert.equal(V.domeAt(img, g, 2, 2), 0); cells[6].dome = 1; cells[7].dome = 2;
+  const m = V.frame(img, g, cells, null, false), w = V.flow(m, cells.map(q => +(q.p !== 255)), 3); assert.deepEqual([w.feed[9], w.feed[10], w.feed[11]], [1, 3, 0]); assert.equal(w.exits, null);
+  m.ring.fill(0); assert.equal(V.flow(m, cells.map(q => +(q.p !== 255)), 3).feed[11], 2, 'no ring: nothing comes through');
+});
+test('exit marks count once they have been seen twice', () => {
+  const V = require('../src/vision.js'), m = { looks: 50, dome: new Uint8Array(6), ring: new Uint8Array(6), exit: Uint8Array.from([0, 0, 0, 1, 5, 0]) }, is = [1, 1, 1, 1, 1, 1];
+  assert.deepEqual([...V.flow(m, is, 3).exits], [0, 0, 0, 0, 1, 0]); assert.deepEqual([...V.flow({ ...m, looks: 3 }, is, 3).exits], [0, 0, 0, 1, 1, 1], 'too early to rule one out'); m.exit.fill(0); assert.equal(V.flow(m, is, 3).exits, null);
 });

@@ -231,18 +231,51 @@ const Vision = (() => {
   }
   // The game counts every layer, in sight or not, so what is missing from sight is under the pieces that hide their square.
   function countedJelly(jelly, hides, count, under) {
-    let shown = 0, n = 0; jelly.forEach((j, i) => { if (hides[i]) n++; else shown += j; }); if (n < 4) return under;
-    const each = (count - shown) / n; return each < -0.3 || each > 2.5 ? under : Math.abs(each - under) < 0.65 ? under : Math.max(0, Math.min(2, Math.round(each)));
+    let shown = 0, n = 0; jelly.forEach((j, i) => { if (hides[i]) n++; else shown += j; }); if (n < 4) return null;
+    const each = (count - shown) / n; return each < -0.3 || each > 2.5 ? null /* no answer */ : Math.abs(each - under) < 0.65 ? under : Math.max(0, Math.min(2, Math.round(each)));
   }
   const look = v => decode(infer(v)); // what a square's picture says on its own, before any corrections
   const apart = (a, b) => { let d = 0; for (let i = 0; i < a.length; i++) d += Math.abs(a[i] - b[i]); return d / a.length; };
   function readCell(img, g, r, c, lessons) { const v = patch(img, g, r, c); return { ...((lessons && lessons.length && nearest(v, lessons)) || decode(infer(v))), v }; }
   // How busy a square's picture is. Gaps in a board are smooth; a piece the network has never seen is not, even when it calls it a gap.
   function busy(v) { let q = 0; for (let j = 2; j < N - 2; j++) for (let i = 2; i < N - 2; i++) for (let c = 0; c < 3; c++) { const k = (j * N + i) * 3 + c; q += Math.abs(v[k] - v[k + 3]) + Math.abs(v[k] - v[k + N * 3]); } return q / ((N - 4) * (N - 4) * 6); }
+  // ---- what the frame around the squares says: where candies come in and where dragons leave ----
+  const at = (img, g, r, c, u, v) => { const x = Math.round(g.x + (c + u) * g.pw), y = Math.round(g.y + (r + v) * g.ph); if (x < 0 || y < 0 || x >= img.width || y >= img.height) return null; const i = (y * img.width + x) * 4, d = img.data; return [d[i], d[i + 1], d[i + 2]]; };
+  // A dome with a teal foot sits in the gap above a square and drops new candies. 0 = none, 1 = candies, 2 = licorice swirls as well (its picture is a black square).
+  function domeAt(img, g, r, c) {
+    let teal = 0, dark = 0; for (let a = 0; a < 9; a++) { let n = 0; for (let b = 0; b < 11; b++) { const q = at(img, g, r, c, 0.14 + 0.09 * a, 0.62 + 0.05 * b); if (q && q[0] < 85 && q[1] > 88 && q[2] > 105 && q[1] - q[0] > 58 && q[2] - q[1] < 72) n++; } if (n > 1) teal++; }
+    if (teal < 6) return 0; let pale = 0; for (let a = 0; a < 9; a++) { const q = at(img, g, r, c, 0.3 + 0.05 * a, 0.86); if (q && Math.min(q[0], q[1], q[2]) > 180) pale++; } if (pale < 5) return 0; // white inside: a gumball machine right below has a teal top, too
+    for (let a = 0; a < 5; a++) for (let b = 0; b < 4; b++) { const q = at(img, g, r, c, 0.41 + 0.04 * a, 0.62 + 0.04 * b); if (q && Math.max(q[0], q[1], q[2]) < 125) dark++; } return dark > 11 ? 2 : 1;
+  }
+  // The glowing ring of a portal at the top edge of a square, white around a black opening: candies above the gap come out here.
+  function ringAt(img, g, r, c) {
+    let n = 0; for (let a = 0; a < 9; a++) { let white = 0, hit = false; for (let b = 0; b < 16 && !hit; b++) { const q = at(img, g, r, c, 0.3 + 0.05 * a, -0.18 + 0.02 * b); if (!q) continue; const hi = Math.max(q[0], q[1], q[2]), lo = Math.min(q[0], q[1], q[2]); if (lo > 165 && hi - lo < 48) white = b + 1; else if (hi < 118 && white && b - white < 6) hit = true; } if (hit) n++; }
+    return n > 4;
+  }
+  // The pale chevron at the bottom of a square where dragons leave. It fades in and out, so one look can miss it.
+  function exitAt(img, g, r, c) {
+    let best = -99; const lum = q => q[0] + q[1] + q[2];
+    for (let s = -2; s <= 2; s++) for (let t = -3; t <= 3; t++) { let v = 0, n = 0; for (let a = -8; a <= 8; a++) { if (!a) continue; const u = 0.5 + t * 0.02 + a * 0.02, y = 0.975 + s * 0.02 - Math.abs(a) * 0.0125, on = at(img, g, r, c, u, y), up = at(img, g, r, c, u, y - 0.055), dn = at(img, g, r, c, u, y + 0.055); if (!on || !up || !dn) continue; v += Math.max(-60, Math.min(120, Math.min(lum(on) - lum(up), lum(on) - lum(dn)))) / 3; n++; } if (n > 10) best = Math.max(best, v / n); }
+    return best >= 22;
+  }
+  // Adds one look at the board to what is known about its frame. `m` starts as null and lasts as long as the level.
+  function frame(img, g, cells, m, dragons) {
+    const n = cells.length, C = g.cols; if (!m || m.dome.length !== n) m = { looks: 0, dome: new Uint8Array(n), ring: new Uint8Array(n), exit: new Uint8Array(n) }; if (++m.looks > 240) { m.looks >>= 1; for (const a of [m.ring, m.exit]) for (let i = 0; i < n; i++) a[i] >>= 1; } // keep the shares, fade the past
+    const add = (a, i) => { a[i]++; }, open = i => i >= 0 && i < n && cells[i].p !== 255;
+    for (let i = 0; i < n; i++) { const r = (i / C) | 0, c = i % C; if (cells[i].dome) { m.dome[i] = Math.max(m.dome[i], cells[i].dome); continue; } if (!open(i)) continue; if (r && !open(i - C) && ringAt(img, g, r, c)) add(m.ring, i); if (dragons && !open(i + C) && exitAt(img, g, r, c)) add(m.exit, i); }
+    return m;
+  }
+  // What that means for falling candies and leaving dragons, in the engine's terms. `is` tells which squares belong to the board.
+  function flow(m, is, cols) {
+    const n = is.length, feed = new Uint8Array(n), exits = new Uint8Array(n), above = new Uint8Array(cols); let odd = false, marked = false; const enough = Math.max(1, 0.03 * m.looks);
+    for (let i = 0; i < n; i++) { if (!is[i]) continue; const c = i % cols; if (i >= cols && !is[i - cols]) { feed[i] = m.dome[i - cols] ? (m.dome[i - cols] === 2 ? 3 : 1) : above[c] && m.ring[i] * 4 <= m.looks ? 2 : 0; if (feed[i]) odd = true; } above[c] = 1; if (m.exit[i] > enough) marked = true; }
+    if (marked) for (let i = 0; i < n; i++) if (is[i]) { let last = true; for (let j = i + cols; j < n; j += cols) if (is[j]) last = false; exits[i] = m.exit[i] > enough || (last && m.looks < 40 /* too early to say that a mark is missing */) ? 1 : 0; }
+    return { feed: odd ? feed : null, exits: marked ? exits : null };
+  }
   const strange = q => q.p === 255 && !q.taught && q.conf < 0.95 && busy(q.v) > 11 /* art it has learned to ignore, like the gift box, scores higher */;
   function readBoard(img, g, lessons) {
     const cells = [];
-    for (let r = 0; r < g.rows; r++) for (let c = 0; c < g.cols; c++) { const q = readCell(img, g, r, c, lessons); q.jelly = q.p !== 255 && rimVisible(q) ? jellyAt(img, g, r, c) : 0; cells.push(q); }
+    for (let r = 0; r < g.rows; r++) for (let c = 0; c < g.cols; c++) { const q = readCell(img, g, r, c, lessons); if ((q.p === 255 || (q.conf < 0.8 && q.p !== 113)) && r + 1 < g.rows && (q.dome = domeAt(img, g, r, c))) { q.p = 255; q.lock = 0; q.conf = 1; q.strange = false; } q.jelly = q.p !== 255 && rimVisible(q) ? jellyAt(img, g, r, c) : 0; cells.push(q); }
     const odd = cells.filter(strange); if (odd.length > 2) for (const q of odd) { q.conf = Math.min(q.conf, 0.3); q.strange = true; } // say "not sure" instead of leaving pieces out; one or two are usually decoration
     return cells;
   }
@@ -273,6 +306,6 @@ const Vision = (() => {
     return seen > 2 ? w : g;
   }
 
-  return { hsv, hueClass, shrink, blobs, detectGrids, extendGrid, patch, unpack, load, infer, readBoard, findBoard, jellyAt, rimVisible, hiddenJelly, countedJelly, look, apart, busy, N };
+  return { hsv, hueClass, shrink, blobs, detectGrids, extendGrid, patch, unpack, load, infer, readBoard, findBoard, jellyAt, rimVisible, domeAt, frame, flow, hiddenJelly, countedJelly, look, apart, busy, N };
 })();
 if (typeof module !== 'undefined') module.exports = Vision;

@@ -72,3 +72,35 @@ test('the follow-up move is only named when most futures agree on it', () => {
   assert.deepEqual(E.followUp({ then: [[4005, 30], [9010, 10]] }), { a: 4, b: 5, share: 0.75 }); assert.equal(E.followUp({ then: [[4005, 10], [9010, 11], [1002, 9]] }), null); assert.equal(E.followUp({ then: [[4005, 3]] }), null); assert.equal(E.followUp({}), null);
   const r = E.solve(E.parse('r o y g b\no r g y p\nr y r o g\ng b o y b\np g b o r'), { rounds: 16, depth: 2 }), n = r.moves[0]; assert.ok(n.then.reduce((q, x) => q + x[1], 0) <= n.sims);
 });
+// Column 0 of this board: a match at the bottom leaves a hole under a gap in the board.
+const under = (feed, exits) => { const s = E.parse('b y\n. g\no r\nr p\no r\ng o'), n = []; if (feed) s.feed = Uint8Array.from({ length: 12 }, (_, i) => (i === 4 ? feed : 0)); if (exits) s.exits = Uint8Array.from({ length: 12 }, (_, i) => +exits.includes(i)); s.p[7] = E.candy(5); s.p[4] = s.p[6] = s.p[8] = E.EMPTY; const c = { score: 0, info: {}, opt, rng: () => 0 }; E.settle(s, c, k => { n.push(k); return k === 3 ? E.T.SWIRL + 1 : E.candy(1); }); return { s, n, col: [0, 4, 6, 8, 10].map(i => s.p[i]), info: c.info }; };
+test('a portal lets candies fall across a gap; a dome starts new ones; a plain gap lets nothing through', () => {
+  const portal = under(0), dome = under(1), plain = under(2), swirls = under(3), blue = E.candy(5);
+  assert.equal(portal.col.indexOf(blue), 3, 'the candy above fell through'); assert.equal(portal.n.length, 3);
+  assert.equal(dome.col[0], blue, 'it stays above the dome'); assert.deepEqual(dome.n, [1, 1, 1]);
+  assert.equal(plain.col[0], blue); assert.ok(!plain.n.includes(2), 'nothing new comes out of a plain gap');
+  assert.deepEqual(swirls.col.slice(1, 4), [73, 73, 73]);
+});
+test('dragons leave where the board marks it, not at the foot of every column', () => {
+  const run = exits => { const s = E.parse('g b\nI y\nr o'); s.p[4] = E.EMPTY; if (exits) s.exits = Uint8Array.from(exits); const c = { score: 0, info: {}, opt, rng: () => 0 }; E.settle(s, c, U); return c.info.ingredients || 0; };
+  assert.equal(run(), 1); assert.equal(run([0, 0, 0, 0, 0, 1]), 0); assert.equal(run([0, 0, 0, 0, 1, 0]), 1);
+});
+test('a webbed candy in a match only loses its web and leaves its neighbours whole', () => {
+  const a = go('g F2 b\nxr y g\no r r\nr b g', [3, 0], [2, 0]); assert.equal(a.s.p[1], E.T.FROST + 2);
+  const b = go('y xF2 b g\nr xr o y\no g r b', [2, 2], [1, 2]); assert.equal(E.layersOf(b.s.p[1]), 2); assert.equal(b.s.lock[1], 1, 'beside the webbed one'); assert.equal(b.s.lock[5], 0);
+});
+test('looking ahead to the last move: easy levels finish, hopeless ones do not, unknowable ones are left out', () => {
+  const s = E.parse('r o y g\no r g y\nr y r o\ng g o y'); s.jelly[10] = 1; const u = { goals: ['jelly'], need: { jelly: 1 }, rounds: 30 }, m = E.solve(s, { ...u, movesLeft: 9, rounds: 6 }).moves.slice(0, 2);
+  const easy = E.forecast(s, { ...u, movesLeft: 9 }, m); assert.equal(easy.length, m.length); assert.ok(easy.every(q => q.n === 30 && q.wins > 24));
+  s.jelly.fill(2); const hard = E.forecast(s, { ...u, need: { jelly: 32 }, movesLeft: 1 }, m); assert.ok(hard.every(q => q.wins === 0 && q.rest > 0));
+  assert.equal(E.forecast(s, { goals: ['ingredient'], need: { ingredient: 3 }, movesLeft: 9, rounds: 2 }, m), null, 'dragons still to come'); assert.equal(E.forecast(s, { goals: ['jelly'], rounds: 2 }, m), null, 'moves left not known');
+});
+test('the average of what goes counts the candies that fall after', () => {
+  const s = E.parse('r o y g b\no r g y p\nr y r o g\ng b o y b\np g b o r'); s.jelly.fill(1); const m = E.solve(s, { goals: ['jelly'], need: { jelly: 25 }, movesLeft: 12, rounds: 40 }).moves; assert.ok(m.every(q => q.gone >= q.info.jelly - 1e-9)); assert.ok(m.some(q => q.gone > q.info.jelly));
+  assert.match(E.explain({ info: { jelly: 3 }, made: [], gone: 5.2 }), /about 5 goal pieces/); assert.ok(!/average/.test(E.explain({ info: { jelly: 3 }, made: [], gone: 3.1 })));
+});
+test('the look-ahead only decides between moves that are nearly tied, and only on a clear lead', () => {
+  const m = (value, wins, n = 400, alive = true) => ({ value, se: 1, alive, ahead: { n, wins, rest: 0 } });
+  assert.equal(E.better([m(20, 100), m(19, 200)]), 1); assert.equal(E.better([m(20, 100), m(19, 104)]), 0, 'too close'); assert.equal(E.better([m(20, 100), m(9, 300)]), 0, 'clearly worse now'); assert.equal(E.better([m(20, 100), m(19, 200, 400, false)]), 0);
+  assert.equal(E.better([m(20, 100), m(19, 200), m(18.5, 300)]), 2); assert.equal(E.better([{ value: 3, se: 1, alive: true }]), 0); assert.equal(E.better([]), 0);
+});

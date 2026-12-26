@@ -4,7 +4,7 @@
   try { for (const k of Object.keys(localStorage)) if (k.startsWith('candyopt.')) localStorage.removeItem(k); } catch { /* storage is blocked, so there is nothing to clear */ }
   const video = $('video'), view = $('view'), full = document.createElement('canvas'), crop = document.createElement('canvas');
   const HEX = ['', '#e8262a', '#ff8a1c', '#ffd21a', '#2fb52f', '#2f7cf6', '#b13cf0'], NAMES = ['', 'red', 'orange', 'yellow', 'green', 'blue', 'purple'];
-  const APP = 14;
+  const APP = 15;
   const S = { source: null, image: null, grid: null, manual: false, cells: null, state: null, key: '', seen: 0, solved: '', result: null, pick: 0, marks: {}, busy: false, job: 0, lost: 0, odd: 0, lastFind: 0, first: 0, was: null, moved: 0, show: false, drag: null, box: null, held: null, trouble: null, sum: 0, still: 0, asked: 0, prev: null, fishYes: 0, fishNo: 0, movesLeft: null, lessons: [] };
 
   let F = null; // the square being corrected
@@ -15,15 +15,28 @@
   const TEAM = Math.max(1, Math.min(4, (navigator.hardwareConcurrency || 2) - 2)); let team = [], found = [];
   function startSolver() { // also restarts them, should one ever fail or hang: otherwise the page would say "Thinking…" for good
     for (const w of team) w.terminate(); S.busy = false; S.solved = ''; found = [];
-    team = Array.from({ length: TEAM }, () => {
-      const w = blob($('engine-src').textContent + ';onmessage=e=>{const{id,state,opt}=e.data;postMessage({id,res:Engine.solve(state,opt)})}');
+    seen = []; team = Array.from({ length: TEAM }, () => {
+      const w = blob($('engine-src').textContent + ';onmessage=e=>{const{id,state,opt,ahead}=e.data;postMessage(ahead?{id,ahead:Engine.forecast(state,opt,ahead)}:{id,res:Engine.solve(state,opt)})}');
       w.onerror = e => { e.preventDefault(); setTimeout(startSolver, 500); };
       w.onmessage = e => {
+        if ('ahead' in e.data) return sawAhead(e.data);
         found.push(e.data); if (found.length < TEAM) return; const all = found; found = []; S.busy = false; if (all[0].id !== S.job) { S.solved = ''; return solveIfNeeded(); } // something changed while they were thinking: ask again
-        S.result = E.merge(all.map(q => q.res)); S.pick = 0; Rec.advice(S.result); render();
+        S.result = E.merge(all.map(q => q.res)); S.pick = 0; Rec.advice(S.result); render(); seen = []; lookAhead(0);
       };
       return w;
     });
+  }
+  // Once the best moves are known, play the rest of the level out from each of them, in short turns so that a new board never has to wait.
+  let seen = [];
+  function lookAhead(turn) {
+    const R = S.result, opt = S.asking; if (!R || !opt || !opt.movesLeft || S.busy || turn > 4 || !R.moves.length) return;
+    const top = R.moves.filter((m, i) => i < 4 && (!i || m.alive)); team.forEach((w, k) => w.postMessage({ id: S.job, state: S.board, ahead: top.map(m => ({ a: m.a, b: m.b, tap: m.tap })), opt: { ...opt, timeMs: 400, seed: 777 + k * 1000003 + turn * 10007 } })); S.turn = turn;
+  }
+  function sawAhead(d) {
+    if (d.id !== S.job || !S.result || S.busy) return; seen.push(d.ahead); if (seen.length < TEAM) return; const all = seen; seen = []; if (all.some(a => !a)) return;
+    for (const a of all) for (const o of a) { const m = S.result.moves.find(m => m.a === o.m.a && m.b === o.m.b && !!m.tap === o.m.tap); if (m) { const h = m.ahead || (m.ahead = { n: 0, wins: 0, rest: 0 }); h.n += o.n; h.wins += o.wins; h.rest += o.rest; } }
+    if (S.turn === 1 && !S.pick) { const k = E.better(S.result.moves); if (k) S.result.moves.unshift(...S.result.moves.splice(k, 1)); } // once, a second in, so the advice doesn't keep changing
+    Rec.ahead(S.result); render(); lookAhead(S.turn + 1);
   }
   startSolver();
   const clock = blob('setInterval(()=>postMessage(0),200)');
@@ -74,7 +87,7 @@
     if (h.same < 1 && S.source === 'live') return false;
     h.goals = goals; h.live = now; let changed = false;
     if (q.moves !== null && q.moves !== h.moves) { const n = h.moves; h.moves = q.moves; if (S.movesLeft !== q.moves) { setMoves(q.moves); if (n === null || q.moves <= 3) changed = true; } } // the count only steers the last few moves
-    if (h.steady || S.source !== 'live') { const need = {}; for (const k of goals) if (k.goal) need[k.goal] = need[k.goal] === null || k.count === null ? null : (need[k.goal] || 0) + k.count; h.need = need; if (need.jelly && S.seen > 1 && S.state) S.under = V.countedJelly([...S.state.jelly], S.cells.map(c => c.p !== E.HOLE && !V.rimVisible(c)), need.jelly, S.under); h.balls = goals.reduce((n, k) => n + (k.balls && k.count || 0), 0); }
+    if (h.steady || S.source !== 'live') { const need = {}; for (const k of goals) if (k.goal) need[k.goal] = need[k.goal] === null || k.count === null ? null : (need[k.goal] || 0) + k.count; h.need = need; if (need.jelly && S.seen > 1 && S.state) { const u = V.countedJelly([...S.state.jelly], S.cells.map(c => c.p !== E.HOLE && !V.rimVisible(c)), need.jelly, S.under); if (u !== null) { S.under = u; S.counted = true; } /* the game's own count beats the guess from what is in sight */ }; h.balls = goals.reduce((n, k) => n + (k.balls ? k.count ?? h.balls ?? 0 : 0), 0); }
     if (set !== h.applied && (h.same > 1 || S.source !== 'live')) { h.applied = set; prefs.goals = [...new Set(goals.map(k => k.goal).filter(Boolean))]; prefs.colors = [...new Set(goals.map(k => k.color).filter(Boolean))]; goalUI(); changed = true; }
     headUI(q); return changed;
   }
@@ -140,7 +153,7 @@
     const g = S.grid, m = g.pw * 0.35, w = Math.round(g.cols * g.pw + 2 * m), h = Math.round(g.rows * g.ph + 2 * m); if (crop.width !== w || crop.height !== h) { crop.width = w; crop.height = h; }
     const x = crop.getContext('2d', { willReadFrequently: true }); x.fillStyle = '#150d19'; x.fillRect(0, 0, w, h); x.drawImage(src(), g.x - m, g.y - m, w, h, 0, 0, w, h);
     const im = x.getImageData(0, 0, w, h); S.local = { ...g, x: m, y: m }; S.cells = V.readBoard(im, S.local, S.lessons); moving(im.data);
-    S.under = V.hiddenJelly(S.cells, S.under); for (const c of S.cells) if (c.p !== E.HOLE && !V.rimVisible(c)) c.jelly = S.under;
+    if (!S.counted) S.under = V.hiddenJelly(S.cells, S.under); for (const c of S.cells) if (c.p !== E.HOLE && !V.rimVisible(c)) c.jelly = S.under;
     if ((prefs.goals.length || prefs.colors.length) && !prefs.goals.includes('jelly')) for (const c of S.cells) c.jelly = 0; // the level doesn’t ask for jelly, so what looks like it is background
     const st = E.makeState(g.rows, g.cols);
     S.cells.forEach((c, i) => {
@@ -152,16 +165,17 @@
       if (k.jelly !== undefined) { if (c.jelly === k.jellyWas) c.jelly = k.jelly; else if (V.rimVisible(c)) delete k.jelly; } 
       // Scenery inside the board, like a big present, changes its picture as it is unwrapped. A square that was a plain gap when the level began stays one unless it clearly holds a piece.
       if (S.bare && S.bare[i] && !S.ever[i] && !c.taught && !k.fix && (c.p !== E.HOLE ? c.conf < 0.93 : true)) { c.p = E.HOLE; c.lock = 0; c.jelly = 0; c.conf = 1; c.strange = false; }
-      if (c.p !== E.HOLE && c.conf > 0.7 && (S.source !== 'live' || (S.last && S.last[i] === c.p))) S.ever[i] = 1; // seen there twice in a row: a candy flying past a gap doesn't make it a square
+      if (c.p !== E.HOLE && c.conf > 0.7 && (S.source !== 'live' || (S.last && S.last[i] === c.p && (!S.bare || !S.bare[i] || (S.stay[i] = (S.stay[i] || 0) + 1) > 4)))) S.ever[i] = 1; else if (S.last && S.last[i] !== c.p) S.stay[i] = 0; // seen there twice in a row, or for about a second where the level began with a gap: a candy flying past doesn't make it a square
       // a square that held something before is empty now, not a gap in the board
       st.p[i] = c.conf < 0.4 ? E.UNKNOWN : c.p === E.HOLE && S.ever[i] && !c.taught ? E.EMPTY : c.p;
       st.lock[i] = c.lock; st.jelly[i] = c.p !== E.HOLE ? c.jelly : st.p[i] === E.EMPTY && prefs.goals.includes('jelly') ? V.jellyAt(im, S.local, i / g.cols | 0, i % g.cols) : 0; st.target[i] = k.target ? 1 : 0;
     });
+    if (S.source !== 'live' || (S.last && S.cells.every((c, i) => c.p === S.last[i]))) S.frame = V.frame(im, S.local, S.cells, S.frame, st.p.some(p => p >= 120 && p < 128) || prefs.goals.includes('ingredient')); // only a board at rest
     S.last = S.cells.map(c => c.p); S.state = st; return st.p.join() + '|' + st.lock.join('') + st.jelly.join('') + st.target.join('');
   }
   const pieces = () => S.cells.filter(c => c.p !== E.HOLE && c.conf > 0.6).length;
-  const adopt = (g, manual) => { const fresh = !g || !S.grid || !S.ever || g.cols !== S.grid.cols || g.rows !== S.grid.rows; if (fresh) { if (S.ever && Object.keys(S.ever).length) S.level = { ever: S.ever, under: S.under, bare: S.bare }; S.ever = {}; S.under = 0; S.bare = null; } S.grid = g; S.manual = !!manual; S.marks = {}; if (S.head) { S.head.near = null; S.head.miss = 0; S.head.last = -9e9; } stale(); S.result = null; S.seen = 0; S.lost = 0; S.key = ''; if (!g) return; read(); // a popup may have hidden the board for a while: it’s still the same level
-    if (fresh && S.level && S.prev && R.sameGame(S.prev, S.state, true)) { S.ever = { ...S.level.ever }; S.under = S.level.under; S.bare = S.level.bare; read(); }
+  const adopt = (g, manual) => { const fresh = !g || !S.grid || !S.ever || g.cols !== S.grid.cols || g.rows !== S.grid.rows; if (fresh) { if (S.ever && Object.keys(S.ever).length) S.level = { ever: S.ever, under: S.under, counted: S.counted, bare: S.bare, frame: S.frame }; S.ever = {}; S.stay = {}; S.under = 0; S.counted = false; S.bare = null; S.frame = null; } S.grid = g; S.manual = !!manual; S.marks = {}; if (S.head) { S.head.near = null; S.head.miss = 0; S.head.last = -9e9; } stale(); S.result = null; S.seen = 0; S.lost = 0; S.key = ''; if (!g) return; read(); // a popup may have hidden the board for a while: it’s still the same level
+    if (fresh && S.level && S.prev && R.sameGame(S.prev, S.state, true)) { S.ever = { ...S.level.ever }; S.stay = {}; S.under = S.level.under; S.counted = S.level.counted; S.bare = S.level.bare; S.frame = S.level.frame; read(); }
     S.full = pieces(); };
 
   function back(g) { // a board is in sight again: if it’s the one that was covered, keep the corrections and the advice
@@ -190,22 +204,26 @@
       if (S.seen < (n < 2 || (soft && n < 6) ? 8 : n > 2 ? 0 : 1)) { draw(); return; }
       const held = S.result ? { key: S.solved, p: S.solvedP, result: S.result, pick: S.pick } : S.held; stale(); S.held = held; S.result = null; render(); // the same board may come right back, from behind a popup or a flash
     }
+    if ((S.seen === 14 || S.seen === 45) && !S.busy && S.solved === key && S.result && route() !== S.routed) stale(); // an exit mark that had faded came into sight
     if (S.lost <= 1) { if (lookUp()) stale(); else if (S.head && !S.head.live) headUI(); solveIfNeeded(); } draw();
   }
   const covered = s => { for (let r = 0; r < s.rows; r++) { let n = 0, any = 0; for (let c = 0; c < s.cols; c++) { const p = s.p[r * s.cols + c]; if (p === E.EMPTY) n++; else if (p !== E.HOLE) any++; } if (n > 2 && !any) return true; } return false; }; // a banner such as “Out of moves!”
   const falling = s => { for (let c = 0; c < s.cols; c++) for (let r = 0; r < s.rows; r++) { const p = s.p[r * s.cols + c]; if (p === E.HOLE) continue; if (p === E.EMPTY) return true; break; } return false; };
+  // Where candies come in and dragons leave, as far as it has been seen.
+  function route() { const w = S.frame ? V.flow(S.frame, S.state.p.map(p => (p === E.HOLE ? 0 : 1)), S.state.cols) : {}; S.state.feed = w.feed || null; S.state.exits = w.exits || null; return [S.state.feed, S.state.exits].join('|'); }
   function solveIfNeeded() {
     if (!S.state || S.busy || S.key === S.solved || (S.source === 'live' && S.seen < 2)) return;
     if (S.held && S.held.key === S.key) { const h = S.held; S.held = null; S.solved = h.key; S.solvedP = h.p; S.result = h.result; S.pick = h.pick; S.away = false; render(); return; }
     if (S.source === 'live' && covered(S.state)) { status('Something is covering part of the board.'); return; }
-    const ready = E.hasMatch(S.state) || falling(S.state); // three in a row or a gap at the top: candies are still falling, or a square was misread
+    route(); const ready = E.hasMatch(S.state) || falling(S.state); // three in a row or a gap at the top: candies are still falling, or a square was misread
     S.odd = ready ? S.odd + 1 : 0; if (S.source === 'live' && ready && S.odd < 8) { status('Waiting for the candies to settle…'); return; }
     if (S.source === 'live' && S.odd >= 8 && S.prev && S.key !== S.forgot && !Object.keys(S.marks).length && R.follow(S.prev, snap(), S.away).step === 'new') { forget(); S.forgot = S.key; return; } // the “gaps” may be squares the last level had
-    S.misread = E.hasMatch(S.state); S.solved = S.key; S.solvedP = S.state.p.slice(); if (S.source === 'live' && !ready) follow(); S.busy = true; S.asked = performance.now(); S.result = null; S.job++; const opt = solveOptions(); team.forEach((w, k) => w.postMessage({ id: S.job, state: S.state, opt: { ...opt, seed: 12345 + k * 1000003 } })); render();
+    S.misread = E.hasMatch(S.state); S.solved = S.key; S.solvedP = S.state.p.slice(); if (S.source === 'live' && !ready) follow(); S.routed = route(); S.busy = true; S.asked = performance.now(); S.result = null; S.job++; const opt = solveOptions(); S.asking = opt; S.board = S.state; team.forEach((w, k) => w.postMessage({ id: S.job, state: S.state, opt: { ...opt, seed: 12345 + k * 1000003 } })); render();
   }
   function analyse() { if (!S.manual) { const g = find(); if (!g) { S.grid = null; status('I couldn’t find a board in that picture. Use “Set board by hand”.', true); draw(); return; } if (!S.grid || g.x !== S.grid.x || g.cols !== S.grid.cols) adopt(g); } S.key = read(); if (lookUp()) S.key = read(); else headUI(); stale(); solveIfNeeded(); draw(); }
 
   // ---- output ----
+  const odds = h => { const p = 100 * h.wins / h.n; return p < 1 ? 'under 1%' : p > 99 ? 'over 99%' : Math.round(p) + '%'; };
   function say(m, c = S.state.cols) {
     const r = (m.a / c | 0) + 1, k = m.a % c + 1; if (m.tap) return `Tap row ${r}, column ${k}`;
     const d = m.b - m.a; return `Row ${r}, column ${k}: swipe ${d === 1 ? 'right' : d === -1 ? 'left' : d > 0 ? 'down' : 'up'}`;
@@ -216,11 +234,11 @@
     else if (S.source === 'live' && !S.grid && S.lostAt) { head = 'Board covered'; why = 'I’ll carry on when it’s back.'; }
     else if (S.busy) head = 'Thinking…';
     else if (R && !R.moves.length) { head = 'No moves available'; why = 'The game should shuffle the board.'; }
-    else if (R) { const m = R.moves[S.pick]; head = say(m); why = E.explain(m); const n = R.moves[1]; if (!S.pick && n && n.alive && m.value - n.value < 1.5 * Math.hypot(m.se, n.se)) why += '. Nearly tied with the next move.'; else why += '.'; const f = E.followUp(m); if (f && !(R.last && R.finish && R.depth < 2)) why += ` Likely next: ${say(f).replace('Row', 'row').replace(':', ',')}.`; if (R.last && R.finish) why += ` Finishes the level in about ${Math.round(100 * m.wins)}% of tries from here.`; }
+    else if (R) { const m = R.moves[S.pick]; head = say(m); why = E.explain(m); const n = R.moves[1]; if (!S.pick && n && n.alive && m.value - n.value < 1.5 * Math.hypot(m.se, n.se)) why += '. Nearly tied with the next move.'; else why += '.'; const f = E.followUp(m); if (f && !(R.last && R.finish && R.depth < 2)) why += ` Likely next: ${say(f).replace('Row', 'row').replace(':', ',')}.`; if (m.ahead && m.ahead.n >= 60 && !(R.last && R.finish)) why += ` Played on quickly to the last move, ${odds(m.ahead)} of ${m.ahead.n} test games finish the level (a low estimate).`; if (R.last && R.finish) why += ` Finishes the level in about ${Math.round(100 * m.wins)}% of tries from here.`; }
     else if (S.grid && S.source) head = 'Watching the board';
     if (S.frozen && !S.trouble && S.source === 'live') why += ' (The shared picture hasn’t changed for a while. If your game has moved on, share it again.)';
     $('move').textContent = head; $('why').textContent = why; const show = R && R.moves.length > 1; $('otherbox').hidden = !show;
-    if (show) { const top = Math.max(1, R.moves[0].value); box.replaceChildren(...R.moves.slice(0, 5).map((m, i) => { const li = document.createElement('li'), b = document.createElement('button'), s = document.createElement('small'), bar = document.createElement('span'); b.append(`${i + 1}. ${say(m)}`); s.textContent = E.explain(m); bar.className = 'bar'; bar.style.width = Math.max(3, Math.min(100, 100 * m.value / top)) + '%'; b.append(s, bar); if (i === S.pick) b.style.color = 'var(--hot)'; b.onclick = () => { S.pick = i; render(); }; li.append(b); return li; })); }
+    if (show) { const top = Math.max(1, R.moves[0].value); box.replaceChildren(...R.moves.slice(0, 5).map((m, i) => { const li = document.createElement('li'), b = document.createElement('button'), s = document.createElement('small'), bar = document.createElement('span'); b.append(`${i + 1}. ${say(m)}`); s.textContent = E.explain(m) + (m.ahead && m.ahead.n >= 60 ? `. Finishes ${odds(m.ahead)} of test games` : ''); bar.className = 'bar'; bar.style.width = Math.max(3, Math.min(100, 100 * m.value / top)) + '%'; b.append(s, bar); if (i === S.pick) b.style.color = 'var(--hot)'; b.onclick = () => { S.pick = i; render(); }; li.append(b); return li; })); }
     if (S.cells && S.grid && !S.box && !S.trouble && S.source) {
       const un = S.cells.filter(c => c.conf < 0.6).length;
       if (S.misread && R) status('There’s already a match on the board I read, so a square may be misread. Turn on “Show what I read” and click it to fix.', true);
@@ -258,8 +276,8 @@
   }
 
   // ---- what changed since the last board (only that one board is kept, in memory) ----
-  const snap = () => { const st = S.state; return { rows: st.rows, cols: st.cols, p: st.p.slice(), lock: st.lock.slice(), jelly: st.jelly.slice(), target: st.target.slice(), movesLeft: S.head && S.head.live ? S.head.moves : S.movesLeft }; };
-  const forget = () => { S.ever = {}; S.bare = null; S.under = 0; S.level = null; S.key = read(); }; // a new level: which squares exist is its own, even if the last one had the same size
+  const snap = () => { const st = S.state; return { rows: st.rows, cols: st.cols, p: st.p.slice(), lock: st.lock.slice(), jelly: st.jelly.slice(), target: st.target.slice(), ...(st.feed && { feed: st.feed.slice() }), ...(st.exits && { exits: st.exits.slice() }), movesLeft: S.head && S.head.live ? S.head.moves : S.movesLeft }; };
+  const forget = () => { S.ever = {}; S.stay = {}; S.bare = null; S.frame = null; S.under = 0; S.counted = false; S.level = null; S.key = read(); }; // a new level: which squares exist is its own, even if the last one had the same size
   function follow() { // called once per settled board, just before asking for its best move
     const shown = S.head && S.head.live; let t = snap();
     const had = S.prev, { step, fish } = R.follow(had, t, S.away); S.away = false;
@@ -269,7 +287,7 @@
     if (fish && prefs.auto) { const rule = R.fishRule(S.fishYes, S.fishNo); if (rule !== null) prefs.fish = $('fish').checked = rule; }
     if (shown && performance.now() - S.head.live < 3000) { /* the game shows the number */ } else if (step === 'new' && had) setMoves(null); else if (step === 'next' && S.movesLeft) setMoves(S.movesLeft - 1 || null);
     t.movesLeft = S.movesLeft; S.prev = t;
-    if (Rec.on) Rec.board(step, { rows: t.rows, cols: t.cols, p: [...t.p], lock: [...t.lock], jelly: [...t.jelly], target: [...t.target], movesLeft: t.movesLeft, conf: S.cells.map(c => Math.round(c.conf * 100)), taught: S.cells.flatMap((c, i) => (c.taught ? [i] : [])), options: solveOptions(), prefs: structuredClone(prefs), header: shown ? { moves: S.head.moves, goals: S.head.goals.map(k => ({ goal: k.goal, color: k.color, count: k.count, v: [...k.v].map(Math.round) })) } : null, strip: Rec.strip(strip) }, crop, S.local);
+    if (Rec.on) Rec.board(step, { rows: t.rows, cols: t.cols, p: [...t.p], lock: [...t.lock], jelly: [...t.jelly], target: [...t.target], ...(t.feed && { feed: [...t.feed] }), ...(t.exits && { exits: [...t.exits] }), movesLeft: t.movesLeft, conf: S.cells.map(c => Math.round(c.conf * 100)), taught: S.cells.flatMap((c, i) => (c.taught ? [i] : [])), options: solveOptions(), prefs: structuredClone(prefs), header: shown ? { moves: S.head.moves, goals: S.head.goals.map(k => ({ goal: k.goal, color: k.color, count: k.count, v: [...k.v].map(Math.round) })) } : null, strip: Rec.strip(strip) }, crop, S.local);
   }
 
   // ---- recording: only between Record and Stop, and only into the file the player saves ----

@@ -2,7 +2,7 @@
 const Review = (() => {
   const E = typeof Engine !== 'undefined' ? Engine : require('./engine.js');
   const known = p => p !== E.UNKNOWN && p !== E.EMPTY && p !== E.HOLE;
-  const board = t => { const s = E.makeState(t.rows, t.cols); for (const k of ['p', 'lock', 'jelly', 'target']) s[k].set(t[k]); return s; };
+  const board = t => { const s = E.makeState(t.rows, t.cols); for (const k of ['p', 'lock', 'jelly', 'target']) s[k].set(t[k]); for (const k of ['feed', 'exits']) if (t[k]) s[k] = Uint8Array.from(t[k]); return s; };
 
   // Tries every legal move, with and without the 2x2 fish rule, and keeps the one whose result looks most like the next board.
   // Refills are random, so squares that fell in from the top don't count for or against.

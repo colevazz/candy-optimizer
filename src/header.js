@@ -83,7 +83,8 @@ const Header = (() => {
     return out.sort((p, q) => p.x - q.x);
   }
   const countDigits = (im, x0, x1, p) => {
-    const all = mend(blobs(im, x0, p.t + 0.55 * U, x1, p.b, navy)), good = b => b.h > 0.17 * U && b.h < 0.42 * U && b.w < 0.85 * U && b.n > 0.007 * U * U, ds = all.filter(good);
+    const line = b => (b.h < 3 && b.w > 5) || (b.h < 4 && b.w > 13) || (b.w < 3 && b.h > 5); // the rim of the goal's own picture, not a stroke of a digit
+    const all = mend(blobs(im, x0, p.t + 0.55 * U, x1, p.b, navy).filter(b => !line(b))), good = b => b.h > 0.17 * U && b.h < 0.42 * U && b.w < 0.85 * U && b.n > 0.007 * U * U, ds = all.filter(good);
     if (ds.length && all.some(b => !good(b) && b.n > 0.004 * U * U && b.h < 0.42 * U && b.y < ds[0].y + ds[0].h && b.y + b.h > ds[0].y && Math.min(Math.abs(b.x - ds.at(-1).x - ds.at(-1).w), Math.abs(b.x + b.w - ds[0].x), ...ds.map(d => Math.abs(b.x - d.x))) < 0.2 * U)) return []; // a digit is in pieces: no count is better than a wrong one
     return ds.flatMap(split);
   };
