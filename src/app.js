@@ -4,8 +4,8 @@
   try { for (const k of Object.keys(localStorage)) if (k.startsWith('candyopt.')) localStorage.removeItem(k); } catch { /* storage is blocked, so there is nothing to clear */ }
   const video = $('video'), view = $('view'), full = document.createElement('canvas'), crop = document.createElement('canvas');
   const HEX = ['', '#e8262a', '#ff8a1c', '#ffd21a', '#2fb52f', '#2f7cf6', '#b13cf0'], NAMES = ['', 'red', 'orange', 'yellow', 'green', 'blue', 'purple'];
-  const APP = 15;
-  const S = { source: null, image: null, grid: null, manual: false, cells: null, state: null, key: '', seen: 0, solved: '', result: null, pick: 0, marks: {}, busy: false, job: 0, lost: 0, odd: 0, lastFind: 0, first: 0, was: null, moved: 0, show: false, drag: null, box: null, held: null, trouble: null, sum: 0, still: 0, asked: 0, prev: null, fishYes: 0, fishNo: 0, movesLeft: null, lessons: [] };
+  const APP = 16;
+  const S = { source: null, image: null, grid: null, manual: false, cells: null, state: null, key: '', seen: 0, solved: '', result: null, pick: 0, marks: {}, busy: false, job: 0, lost: 0, odd: 0, lastFind: 0, first: 0, was: null, moved: 0, show: false, drag: null, box: null, held: null, trouble: null, sum: 0, still: 0, asked: 0, prev: null, links: {}, calm: 0, fishYes: 0, fishNo: 0, movesLeft: null, lessons: [] };
 
   let F = null; // the square being corrected
   const stale = () => { S.solved = ''; S.job++; S.held = null; }; // forget the current advice and cancel any answer still on its way
@@ -16,15 +16,25 @@
   function startSolver() { // also restarts them, should one ever fail or hang: otherwise the page would say "Thinking…" for good
     for (const w of team) w.terminate(); S.busy = false; S.solved = ''; found = [];
     seen = []; team = Array.from({ length: TEAM }, () => {
-      const w = blob($('engine-src').textContent + ';onmessage=e=>{const{id,state,opt,ahead}=e.data;postMessage(ahead?{id,ahead:Engine.forecast(state,opt,ahead)}:{id,res:Engine.solve(state,opt)})}');
+      const w = blob($('engine-src').textContent + ';onmessage=e=>{const{id,state,opt,ahead,more}=e.data;postMessage(ahead?{id,ahead:Engine.forecast(state,opt,ahead)}:{id,more,res:Engine.solve(state,opt)})}');
       w.onerror = e => { e.preventDefault(); setTimeout(startSolver, 500); };
       w.onmessage = e => {
-        if ('ahead' in e.data) return sawAhead(e.data);
+        if ('ahead' in e.data) return sawAhead(e.data); if (e.data.more) return sawMore(e.data);
         found.push(e.data); if (found.length < TEAM) return; const all = found; found = []; S.busy = false; if (all[0].id !== S.job) { S.solved = ''; return solveIfNeeded(); } // something changed while they were thinking: ask again
-        S.result = E.merge(all.map(q => q.res)); S.pick = 0; Rec.advice(S.result); render(); seen = []; lookAhead(0);
+        S.result = E.merge(all.map(q => q.res)); S.pick = 0; Rec.advice(S.result); render(); seen = []; think(1);
       };
       return w;
     });
+  }
+  // The first answer comes quickly. The rest of the thinking time goes to the moves still in the running, in short turns so that a new board never has to wait.
+  const SLICE = 400;
+  function think(turn) {
+    const R = S.result, opt = S.asking; if (!R || !opt || S.busy) return; const open = R.moves.filter(m => m.alive); if (turn * SLICE >= opt.total || open.length < 2) return lookAhead(0);
+    team.forEach((w, k) => w.postMessage({ id: S.job, more: turn, state: S.board, opt: { ...opt, only: open.map(E.keyOf), seed: 4242 + k * 1000003 + turn * 10009 } }));
+  }
+  function sawMore(d) {
+    if (d.id !== S.job || !S.result || S.busy) return; seen.push(d.res); if (seen.length < TEAM) return; const all = seen; seen = []; const mine = S.pick ? E.keyOf(S.result.moves[S.pick]) : null;
+    S.result = E.refine(S.result, E.merge(all)); S.pick = mine ? Math.max(0, S.result.moves.findIndex(m => E.keyOf(m) === mine)) : 0; Rec.advice(S.result, true); render(); think(d.more + 1);
   }
   // Once the best moves are known, play the rest of the level out from each of them, in short turns so that a new board never has to wait.
   let seen = [];
@@ -45,11 +55,13 @@
   // ---- settings ----
   const prefs = { goals: [], colors: [], fish: true, tap: false, deep: false, auto: true };
   const GOALS = [['jelly', 'Jelly'], ['blocker', 'Frosting & blockers'], ['swirl', 'Licorice'], ['choc', 'Chocolate'], ['ingredient', 'Dragons & ingredients'], ['candy', 'Score']];
+  // What the game still asks for. Jelly shards flying past the counter can garble it: it never asks for less jelly than is in plain sight.
+  function wanted() { const n = S.head && S.head.need; if (!n) return null; if (n.jelly && S.cells && S.cells.reduce((a, c) => a + (c.p !== E.HOLE && V.rimVisible(c) ? c.jelly : 0), 0) > n.jelly + 4) return { ...n, jelly: null }; return n; }
   function solveOptions() {
     const w = { ...E.DEFAULTS.weights }, g = prefs.goals.filter(k => k !== 'candy');
     if (prefs.goals.length || prefs.colors.length) for (const k of ['jelly', 'blocker', 'swirl', 'choc', 'ingredient']) w[k] *= g.includes(k) ? 1.8 : 0.45;
     if (prefs.goals.includes('candy')) w.candy = 1.6;
-    return { fishFromSquare: prefs.fish, tapSpecials: prefs.tap, orderColors: prefs.colors, goals: g, need: (S.head && S.head.need) || null, balls: (S.head && S.head.balls) || 0, movesLeft: S.movesLeft || 0, weights: { ...w, orderColor: 4 }, timeMs: prefs.deep ? 2000 : 600, depth: TEAM * (prefs.deep ? 2000 : 600) >= 1000 ? 3 : 2 /* with enough time to think, three moves did a little better than two in simulated endings; with little time, two did */ };
+    return { fishFromSquare: prefs.fish, tapSpecials: prefs.tap, orderColors: prefs.colors, goals: g, need: wanted(), balls: (S.head && S.head.balls) || 0, movesLeft: S.movesLeft || 0, weights: { ...w, orderColor: 4 }, timeMs: SLICE, total: prefs.deep ? 2000 : 800, depth: TEAM * (prefs.deep ? 2000 : 800) >= 1000 ? 3 : 2 /* with enough time to think, three moves did a little better than two in simulated endings; with little time, two did */ };
   }
   function applyPrefs() { Rec.event('settings', { by: 'player', ...structuredClone(prefs) }); stale(); if (S.source === 'image') analyse(); }
   function chips(box, items, isOn, onClick) {
@@ -174,8 +186,8 @@
     S.last = S.cells.map(c => c.p); S.state = st; return st.p.join() + '|' + st.lock.join('') + st.jelly.join('') + st.target.join('');
   }
   const pieces = () => S.cells.filter(c => c.p !== E.HOLE && c.conf > 0.6).length;
-  const adopt = (g, manual) => { const fresh = !g || !S.grid || !S.ever || g.cols !== S.grid.cols || g.rows !== S.grid.rows; if (fresh) { if (S.ever && Object.keys(S.ever).length) S.level = { ever: S.ever, under: S.under, counted: S.counted, bare: S.bare, frame: S.frame }; S.ever = {}; S.stay = {}; S.under = 0; S.counted = false; S.bare = null; S.frame = null; } S.grid = g; S.manual = !!manual; S.marks = {}; if (S.head) { S.head.near = null; S.head.miss = 0; S.head.last = -9e9; } stale(); S.result = null; S.seen = 0; S.lost = 0; S.key = ''; if (!g) return; read(); // a popup may have hidden the board for a while: it’s still the same level
-    if (fresh && S.level && S.prev && R.sameGame(S.prev, S.state, true)) { S.ever = { ...S.level.ever }; S.stay = {}; S.under = S.level.under; S.counted = S.level.counted; S.bare = S.level.bare; S.frame = S.level.frame; read(); }
+  const adopt = (g, manual) => { const fresh = !g || !S.grid || !S.ever || g.cols !== S.grid.cols || g.rows !== S.grid.rows; if (fresh) { if (S.ever && Object.keys(S.ever).length) S.level = { ever: S.ever, under: S.under, counted: S.counted, bare: S.bare, frame: S.frame, links: S.links }; S.links = {}; S.ever = {}; S.stay = {}; S.under = 0; S.counted = false; S.bare = null; S.frame = null; } S.grid = g; S.manual = !!manual; S.marks = {}; if (S.head) { S.head.near = null; S.head.miss = 0; S.head.last = -9e9; } stale(); S.result = null; S.seen = 0; S.lost = 0; S.key = ''; if (!g) return; read(); // a popup may have hidden the board for a while: it’s still the same level
+    if (fresh && S.level && S.prev && R.sameGame(S.prev, S.state, true)) { S.ever = { ...S.level.ever }; S.stay = {}; S.under = S.level.under; S.counted = S.level.counted; S.bare = S.level.bare; S.frame = S.level.frame; S.links = S.level.links; read(); }
     S.full = pieces(); };
 
   function back(g) { // a board is in sight again: if it’s the one that was covered, keep the corrections and the advice
@@ -189,6 +201,7 @@
     if (S.phone && S.lost > 3 && Rec.on) { const k = S.shots; if (k < 4 && now - S.lastShot > [0, 1500, 3000, 5000][k]) { S.shots++; S.lastShot = now; Rec.phone('covered', video, S.phone); } } // popups say how a level ended
     if (!S.grid) { if (now - S.lastFind > 700) { S.lastFind = now; const g = find(true); if (g) { S.first = 0; back(g); } else { moving(full.getContext('2d').getImageData(0, 0, full.width, full.height).data); if (now - S.lostAt > 10000) status('I can’t see a board yet. Make sure a level is open and the game window isn’t minimized.'); draw(); } } if (!S.grid) return; }
     const key = read(); S.seen = key === S.key ? S.seen + 1 : 0; S.key = key;
+    let off = 0; if (S.ref && S.ref.length === S.state.p.length) S.state.p.forEach((p, i) => { if (p !== S.ref[i]) off++; }); else off = 99; if (off > 2) { S.ref = S.state.p.slice(); S.calm = 0; } else S.calm++; // a glow can make one or two squares flicker for good: the board counts as settled all the same
     // the board is gone or has moved: look again
     S.lost = pieces() < S.full * 0.55 ? S.lost + 1 : 0; if (S.lost === 4) { S.phone = phoneArea(); S.shots = 0; } if (S.lost > 4) S.away = true;
     if (S.lost > 6) { if (!S.manual) { const keep = { held: S.held, marks: S.marks }; S.was = S.grid; S.first = 0; S.grid = null; S.result = null; stale(); S.kept = keep; S.lostAt = now; S.lastFind = now - 400; status('Something is covering the board. I’ll carry on when it’s back.'); render(); return; } status('The board looks covered.', true); }
@@ -210,9 +223,9 @@
   const covered = s => { for (let r = 0; r < s.rows; r++) { let n = 0, any = 0; for (let c = 0; c < s.cols; c++) { const p = s.p[r * s.cols + c]; if (p === E.EMPTY) n++; else if (p !== E.HOLE) any++; } if (n > 2 && !any) return true; } return false; }; // a banner such as “Out of moves!”
   const falling = s => { for (let c = 0; c < s.cols; c++) for (let r = 0; r < s.rows; r++) { const p = s.p[r * s.cols + c]; if (p === E.HOLE) continue; if (p === E.EMPTY) return true; break; } return false; };
   // Where candies come in and dragons leave, as far as it has been seen.
-  function route() { const w = S.frame ? V.flow(S.frame, S.state.p.map(p => (p === E.HOLE ? 0 : 1)), S.state.cols) : {}; S.state.feed = w.feed || null; S.state.exits = w.exits || null; return [S.state.feed, S.state.exits].join('|'); }
+  function route() { const w = S.frame ? V.flow(S.frame, S.state.p.map(p => (p === E.HOLE ? 0 : 1)), S.state.cols) : {}; S.state.feed = w.feed || null; S.state.exits = w.exits || null; const b = S.frame && V.belts(S.frame, S.state.p.map(p => (p === E.HOLE ? 0 : 1)), S.state.cols); S.arrows = b; S.state.belt = b ? R.join(b, S.links) : null; return [S.state.feed, S.state.exits, S.state.belt].join('|'); }
   function solveIfNeeded() {
-    if (!S.state || S.busy || S.key === S.solved || (S.source === 'live' && S.seen < 2)) return;
+    if (!S.state || S.busy || S.key === S.solved || (S.source === 'live' && S.seen < 2 && S.calm < 6)) return;
     if (S.held && S.held.key === S.key) { const h = S.held; S.held = null; S.solved = h.key; S.solvedP = h.p; S.result = h.result; S.pick = h.pick; S.away = false; render(); return; }
     if (S.source === 'live' && covered(S.state)) { status('Something is covering part of the board.'); return; }
     route(); const ready = E.hasMatch(S.state) || falling(S.state); // three in a row or a gap at the top: candies are still falling, or a square was misread
@@ -263,6 +276,7 @@
       if (c.conf < 0.6) { x.setLineDash([u * 0.12, u * 0.08]); x.strokeStyle = '#ffd76b'; x.lineWidth = u * 0.06; x.strokeRect(X + 3, Y + 3, g.pw - 6, g.ph - 6); x.setLineDash([]); }
       if (S.show && !S.whole) { if (c.p === E.HOLE) { x.fillStyle = '#000a'; x.fillRect(X, Y, g.pw, g.ph); return; } const t = tag(c), w = u * (t ? 0.24 + 0.17 * [...t].length : 0.3); x.fillStyle = '#160c1ae0'; x.beginPath(); x.roundRect(X + 2, Y + 2, w + u * 0.12, u * 0.34, u * 0.1); x.fill(); x.fillStyle = HEX[E.colorOf(c.p)] || '#fff'; x.beginPath(); x.arc(X + u * 0.18, Y + u * 0.18, u * 0.1, 0, 7); x.fill(); x.fillStyle = '#fff'; x.font = `700 ${u * 0.24}px system-ui`; x.fillText(t, X + u * 0.31, Y + u * 0.27); if (c.jelly) { x.fillStyle = '#9fc4ff'; x.fillRect(X + 4, Y + g.ph - u * 0.1, (g.pw - 8) * (c.jelly > 1 ? 1 : 0.5), u * 0.07); } }
     });
+    if (marks && S.show && !S.whole && S.state && S.state.belt) S.state.belt.forEach((j, i) => { if (j < 0) return; const X = g.x + (i % g.cols + 0.5) * g.pw, Y = g.y + ((i / g.cols | 0) + 0.88) * g.ph, near = Math.abs(j - i) === 1 || Math.abs(j - i) === g.cols, t = near ? Math.atan2((j / g.cols | 0) - (i / g.cols | 0), j % g.cols - i % g.cols) : 0; x.save(); x.translate(X, Y); x.rotate(t); x.strokeStyle = '#4fe3ff'; x.lineWidth = u * 0.06; x.beginPath(); if (near) { x.moveTo(-u * 0.06, -u * 0.08); x.lineTo(u * 0.05, 0); x.lineTo(-u * 0.06, u * 0.08); } else x.arc(0, 0, u * 0.06, 0, 7); x.stroke(); x.restore(); });
     if (S.result && S.result.moves.length && !S.trouble) { const m = S.result.moves[S.pick]; arrow(x, m.a, m.b, g); }
     if (marks && F) { const X = g.x + F.i % g.cols * g.pw, Y = g.y + (F.i / g.cols | 0) * g.ph; x.lineWidth = u * 0.1; x.strokeStyle = '#1b0f20'; x.strokeRect(X + 2, Y + 2, g.pw - 4, g.ph - 4); x.lineWidth = u * 0.055; x.strokeStyle = '#fff'; x.strokeRect(X + 2, Y + 2, g.pw - 4, g.ph - 4); }
   }
@@ -276,18 +290,19 @@
   }
 
   // ---- what changed since the last board (only that one board is kept, in memory) ----
-  const snap = () => { const st = S.state; return { rows: st.rows, cols: st.cols, p: st.p.slice(), lock: st.lock.slice(), jelly: st.jelly.slice(), target: st.target.slice(), ...(st.feed && { feed: st.feed.slice() }), ...(st.exits && { exits: st.exits.slice() }), movesLeft: S.head && S.head.live ? S.head.moves : S.movesLeft }; };
-  const forget = () => { S.ever = {}; S.stay = {}; S.bare = null; S.frame = null; S.under = 0; S.counted = false; S.level = null; S.key = read(); }; // a new level: which squares exist is its own, even if the last one had the same size
+  const snap = () => { const st = S.state; return { rows: st.rows, cols: st.cols, p: st.p.slice(), lock: st.lock.slice(), jelly: st.jelly.slice(), target: st.target.slice(), ...(st.feed && { feed: st.feed.slice() }), ...(st.exits && { exits: st.exits.slice() }), ...(st.belt && { belt: st.belt.slice() }), movesLeft: S.head && S.head.live ? S.head.moves : S.movesLeft }; };
+  const forget = () => { S.ever = {}; S.stay = {}; S.bare = null; S.frame = null; S.links = {}; S.under = 0; S.counted = false; S.level = null; S.key = read(); }; // a new level: which squares exist is its own, even if the last one had the same size
   function follow() { // called once per settled board, just before asking for its best move
     const shown = S.head && S.head.live; let t = snap();
     const had = S.prev, { step, fish } = R.follow(had, t, S.away); S.away = false;
     if (step === 'new' && had && S.source === 'live' && !Object.keys(S.marks).length) { forget(); S.solved = S.key; S.solvedP = S.state.p.slice(); t = snap(); }
+    if (step === 'next' && had && S.arrows) S.links = R.watchBelts(S.arrows, S.links, had, t); // which belt feeds which
     if (!S.bare) S.bare = S.cells.map((c, i) => c.p === E.HOLE && c.conf > 0.9 && !S.ever[i]); // the level's first settled board shows where its gaps are
     if (step === 'new') S.fishYes = S.fishNo = 0; if (fish > 0) S.fishYes++; if (fish < 0) S.fishNo++;
     if (fish && prefs.auto) { const rule = R.fishRule(S.fishYes, S.fishNo); if (rule !== null) prefs.fish = $('fish').checked = rule; }
     if (shown && performance.now() - S.head.live < 3000) { /* the game shows the number */ } else if (step === 'new' && had) setMoves(null); else if (step === 'next' && S.movesLeft) setMoves(S.movesLeft - 1 || null);
     t.movesLeft = S.movesLeft; S.prev = t;
-    if (Rec.on) Rec.board(step, { rows: t.rows, cols: t.cols, p: [...t.p], lock: [...t.lock], jelly: [...t.jelly], target: [...t.target], ...(t.feed && { feed: [...t.feed] }), ...(t.exits && { exits: [...t.exits] }), movesLeft: t.movesLeft, conf: S.cells.map(c => Math.round(c.conf * 100)), taught: S.cells.flatMap((c, i) => (c.taught ? [i] : [])), options: solveOptions(), prefs: structuredClone(prefs), header: shown ? { moves: S.head.moves, goals: S.head.goals.map(k => ({ goal: k.goal, color: k.color, count: k.count, v: [...k.v].map(Math.round) })) } : null, strip: Rec.strip(strip) }, crop, S.local);
+    if (Rec.on) Rec.board(step, { rows: t.rows, cols: t.cols, p: [...t.p], lock: [...t.lock], jelly: [...t.jelly], target: [...t.target], ...(t.feed && { feed: [...t.feed] }), ...(t.exits && { exits: [...t.exits] }), ...(t.belt && { belt: [...t.belt] }), movesLeft: t.movesLeft, conf: S.cells.map(c => Math.round(c.conf * 100)), taught: S.cells.flatMap((c, i) => (c.taught ? [i] : [])), options: solveOptions(), prefs: structuredClone(prefs), header: shown ? { moves: S.head.moves, goals: S.head.goals.map(k => ({ goal: k.goal, color: k.color, count: k.count, v: [...k.v].map(Math.round) })) } : null, strip: Rec.strip(strip) }, crop, S.local);
   }
 
   // ---- recording: only between Record and Stop, and only into the file the player saves ----
@@ -331,7 +346,7 @@
 
   // ---- correcting squares: a panel beside the board, so every square stays in reach; each choice applies at once ----
   const T = E.T;
-  const OTHER = [[E.BOMB, 'Color bomb'], [T.SWIRL + 1, 'Licorice swirl'], [T.INGR + 1, 'Dragon or ingredient'], ...[1, 2, 3, 4, 5].map(n => [T.FROST + n, 'Frosting ' + n]), [T.CHOC + 1, 'Chocolate'], [T.CHOC + 2, 'Dark chocolate'], ...[1, 2, 3, 4, 5].map(n => [T.TOFFEE + n, 'Toffee swirl ' + n]), [T.CAKE + 2, 'Cake bomb'], ...[1, 2, 3].map(n => [T.GUM + n, 'Bubblegum ' + n]), [T.SHELL + 3, 'Licorice shell'], [T.MACHINE + 1, 'Candy machine'], [T.OTHER + 1, 'Other blocker'], [E.HOLE, 'Not part of the board']];
+  const OTHER = [[E.BOMB, 'Color bomb'], [T.SWIRL + 1, 'Licorice swirl'], [T.INGR + 1, 'Dragon or ingredient'], ...[1, 2, 3, 4, 5].map(n => [T.FROST + n, 'Frosting ' + n]), [T.CHOC + 1, 'Chocolate'], [T.CHOC + 2, 'Dark chocolate'], ...[1, 2, 3, 4, 5].map(n => [T.TOFFEE + n, 'Toffee swirl ' + n]), [T.CAKE + 2, 'Cake bomb'], ...[1, 2, 3, 4, 5].map(n => [T.GUM + n, 'Bubblegum ' + n]), [T.SHELL + 3, 'Licorice shell'], [T.MACHINE + 1, 'Candy machine'], [T.OTHER + 1, 'Other blocker'], [E.HOLE, 'Not part of the board']];
   for (const [p, label] of OTHER) $('fother').add(new Option(label, p));
   const named = c => (c.p === E.EMPTY ? 'empty' : c.p === E.UNKNOWN ? 'not sure' : c.p < 64 ? E.pieceName(c.p) : (OTHER.find(o => o[0] === c.p) || [0, 'blocker'])[1].toLowerCase()) + (c.lock === 1 ? ' under a licorice lock' : c.lock ? ' in marmalade or honey' : '');
   function change(what) { Rec.event('fix', { square: F && F.i, ...what }); // what: any of p, lock, jelly, target

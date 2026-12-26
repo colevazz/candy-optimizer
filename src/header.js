@@ -82,9 +82,10 @@ const Header = (() => {
     }
     return out.sort((p, q) => p.x - q.x);
   }
-  const countDigits = (im, x0, x1, p) => {
+  const soft = (r, g, b) => r < 130 && b - r > 26 && g < 158 && b < 205; // thin digits in a small window fade into their white rim
+  const countDigits = (im, x0, x1, p, on = navy) => {
     const line = b => (b.h < 3 && b.w > 5) || (b.h < 4 && b.w > 13) || (b.w < 3 && b.h > 5); // the rim of the goal's own picture, not a stroke of a digit
-    const all = mend(blobs(im, x0, p.t + 0.55 * U, x1, p.b, navy).filter(b => !line(b))), good = b => b.h > 0.17 * U && b.h < 0.42 * U && b.w < 0.85 * U && b.n > 0.007 * U * U, ds = all.filter(good);
+    const all = mend(blobs(im, x0, p.t + 0.55 * U, x1, p.b, on).filter(b => !line(b))), good = b => b.h > 0.17 * U && b.h < 0.42 * U && b.w < 0.85 * U && b.n > 0.007 * U * U, ds = all.filter(good);
     if (ds.length && all.some(b => !good(b) && b.n > 0.004 * U * U && b.h < 0.42 * U && b.y < ds[0].y + ds[0].h && b.y + b.h > ds[0].y && Math.min(Math.abs(b.x - ds.at(-1).x - ds.at(-1).w), Math.abs(b.x + b.w - ds[0].x), ...ds.map(d => Math.abs(b.x - d.x))) < 0.2 * U)) return []; // a digit is in pieces: no count is better than a wrong one
     return ds.flatMap(split);
   };
@@ -135,7 +136,7 @@ const Header = (() => {
     const im = lift(img, g.pw, cx - 4.7 * g.pw, g.y - up * g.pw, 6.9, tall), p = findPanel(im, 4.7 * U); if (!p) return null;
     const runs = icons(im, p), mid = (p.l + p.r) / 2, n = runs.length, off = n === 1 ? [0] : n === 2 ? [-0.61, 0.61] : n === 3 ? [-1.09, 0, 1.09] : runs.map(r => (r[0] - mid) / U + 0.4);
     const tidy = runs.every((r, k) => Math.abs((r[0] + r[1]) / 2 - mid - off[k] * U) < 0.22 * U && r[1] - r[0] < 1.12 * U); // icons sit at fixed places: when one is hidden by something flying past, the rest don't line up
-    return { im, panel: p, tidy, moves: number(moveDigits(im, p)), goals: runs.map((r, k) => ({ cx: mid + off[k] * U, box: [Math.max(0, Math.round((r[0] + r[1]) / 2 - 0.5 * U)), p.t + Math.round(0.08 * U), U], v: icon(im, p, mid + off[k] * U, 0.92), count: number(countDigits(im, r[0] - 2, r[1] + 3, p)) ?? (ticked(im, r[0], r[1], p) ? 0 : null) })), up: up - p.t / U + 0.35 };
+    return { im, panel: p, tidy, moves: number(moveDigits(im, p)), goals: runs.map((r, k) => ({ cx: mid + off[k] * U, box: [Math.max(0, Math.round((r[0] + r[1]) / 2 - 0.5 * U)), p.t + Math.round(0.08 * U), U], v: icon(im, p, mid + off[k] * U, 0.92), count: number(countDigits(im, r[0] - 2, r[1] + 3, p)) ?? number(countDigits(im, r[0] - 2, r[1] + 3, p, soft)) ?? (ticked(im, r[0], r[1], p) ? 0 : null) })), up: up - p.t / U + 0.35 };
   }
   return { U, DW, DH, blobs, split, navy, lift, findPanel, moveDigits, countDigits, icons, icon, shape, digit, load, goalOf, differ, likeness, read };
 })();

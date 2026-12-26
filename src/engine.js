@@ -26,8 +26,8 @@ const Engine = (() => {
 
   function rngFrom(seed) { let a = seed >>> 0 || 1; return () => { a = (a + 0x6D2B79F5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
 
-  function makeState(rows, cols) { const n = rows * cols; return { rows, cols, p: new Uint8Array(n), lock: new Uint8Array(n), jelly: new Uint8Array(n), target: new Uint8Array(n), balls: 0 /* gumballs still wanted from the machines; 0 = not counted in this level */, feed: null /* per square: 1 = new candies start here (a dome above), 2 = nothing comes in from above, 3 = a dome that also drops licorice swirls; null = the gaps let everything through */, exits: null /* per square: 1 = dragons leave here; null = at the bottom of every column */ }; }
-  const clone = s => ({ rows: s.rows, cols: s.cols, p: s.p.slice(), lock: s.lock.slice(), jelly: s.jelly.slice(), target: s.target.slice(), balls: s.balls || 0, feed: s.feed || null, exits: s.exits || null }); // feed and exits never change, so copies share them
+  function makeState(rows, cols) { const n = rows * cols; return { rows, cols, p: new Uint8Array(n), lock: new Uint8Array(n), jelly: new Uint8Array(n), target: new Uint8Array(n), balls: 0 /* gumballs still wanted from the machines; 0 = not counted in this level */, feed: null /* per square: 1 = new candies start here (a dome above), 2 = nothing comes in from above, 3 = a dome that also drops licorice swirls; null = the gaps let everything through */, exits: null /* per square: 1 = dragons leave here; null = at the bottom of every column */, belt: null /* per square: where a conveyor belt takes its piece after each move, -1 = not on a belt */, only: 0 /* what a blocker goal counts, see counts() */ }; }
+  const clone = s => ({ rows: s.rows, cols: s.cols, p: s.p.slice(), lock: s.lock.slice(), jelly: s.jelly.slice(), target: s.target.slice(), balls: s.balls || 0, feed: s.feed || null, exits: s.exits || null, belt: s.belt || null, only: s.only || 0 }); // feed, exits and belts never change, so copies share them
 
   // Text boards for tests: r o y g b p + h v w f, BB, S swirl, F1-5, C1-3 chocolate, T1-5 toffee, K1-2 cake, P1-3 shell, U1-5 bubblegum, M machine, I ingredient, '.' hole, '_' empty, '?' unknown; prefix x licorice lock, m marmalade; suffix +1/+2 jelly, * target
   function parse(text) {
@@ -265,6 +265,9 @@ const Engine = (() => {
     const o = sx === FISH ? sy : sx; ctx.info.combo = o === FISH ? 'fish + fish' : 'fish + ' + (o === WRAP ? 'wrapped' : 'striped'); eat(); w.fish(o === FISH ? 3 : 1, o === FISH ? 0 : o); // one striped or wrapped fish; two fish make three
   }
 
+  // Every piece on a conveyor belt moves one square along, with whatever holds it. The jelly below stays.
+  function carry(s) { const { belt: B, p: P, lock: L } = s, p = P.slice(), l = L.slice(); for (let i = 0; i < B.length; i++) if (B[i] >= 0) { P[B[i]] = p[i]; L[B[i]] = l[i]; } }
+
   // Plays a move on s in place. spawn() supplies candies falling in from the top.
   function play(s, m, opt, rng, spawn) {
     const ctx = { score: 0, info: {}, opt, rng, made: [] }, P = s.p, { a, b } = m, hadChoc = P.some(p => p >= 64 && p < 255 && typeOf(p) === T.CHOC);
@@ -275,10 +278,10 @@ const Engine = (() => {
       if (special) { w = wave(s, ctx); combo(s, w, a, b, ctx); w.finish(); } else { P[a] = y; P[b] = x; first = false; }
     }
     if (first) settle(s, ctx, spawn);
-    for (let step = 0; step < 40; step++) {
+    const run = from => { for (let step = from; step < from + 40; step++) {
       const groups = findGroups(s, opt, step === 0 && !first ? [b, a] : null), primed = [];
       for (let i = 0; i < P.length; i++) if (P[i] < 48 && specOf(P[i]) === PRIMED) primed.push(i);
-      if (!groups.length && !primed.length) break;
+      if (!groups.length && !primed.length) return step;
       w = wave(s, ctx);
       for (const g of groups) for (const i of g.cells) if (!s.lock[i]) w.neighbours(i); // a webbed candy only loses its web: what is beside it stays whole (seen in recorded games)
       for (const g of groups) for (const i of g.cells) w.hit(i);
@@ -287,7 +290,9 @@ const Engine = (() => {
       for (const g of groups) if (g.make && P[g.at] === EMPTY) { P[g.at] = g.make; ctx.made.push({ piece: g.make, step }); }
       if (step) ctx.info.cascades = step;
       settle(s, ctx, spawn);
-    }
+    } return from + 40; };
+    const n0 = run(0);
+    if (s.belt) { carry(s); settle(s, ctx, spawn); run(Math.max(1, n0)); } // the belts move once everything has come to rest, and that can make new matches
     if (hadChoc && !ctx.info.choc) { // untouched chocolate eats a neighbour
       const C = s.cols, opts = [];
       for (let i = 0; i < P.length; i++) if (P[i] >= 64 && P[i] < 255 && typeOf(P[i]) === T.CHOC) for (const j of [i % C ? i - 1 : -1, i % C < C - 1 ? i + 1 : -1, i - C, i + C]) if (j >= 0 && j < P.length && P[j] > 0 && P[j] < 48 && !s.lock[j]) opts.push(j);
@@ -299,11 +304,19 @@ const Engine = (() => {
   // Value of specials still on the board, and of specials sitting next to each other.
   const HOLD = [0, 5, 5, 6.5, 5, 0, 0, 15];
   // The level is over once everything the player picked as a goal is gone.
-  const GOAL = { jelly: (s, i) => s.jelly[i], ingredient: (s, i) => is(s, i, T.INGR), choc: (s, i) => is(s, i, T.CHOC), swirl: (s, i) => is(s, i, T.SWIRL), blocker: (s, i) => s.lock[i] || (s.p[i] >= 64 && s.p[i] < 255 && ![T.INGR, T.SWIRL, T.CHOC, s.balls ? 0 : T.MACHINE].includes(typeOf(s.p[i]))) };
+  const GOAL = { jelly: (s, i) => s.jelly[i], ingredient: (s, i) => is(s, i, T.INGR), choc: (s, i) => is(s, i, T.CHOC), swirl: (s, i) => is(s, i, T.SWIRL), blocker: (s, i) => (s.lock[i] && s.only < 2) || blocks(s, i) };
+  const blocks = (s, i) => s.p[i] >= 64 && s.p[i] < 255 && (s.only < 3 || typeOf(s.p[i]) === s.only) && ![T.INGR, T.SWIRL, T.CHOC, s.balls ? 0 : T.MACHINE].includes(typeOf(s.p[i]));
   const is = (s, i, t) => s.p[i] !== HOLE && s.p[i] >= 64 && typeOf(s.p[i]) === t;
   const remaining = (s, goals) => { let n = 0; for (const g of goals) if (GOAL[g]) for (let i = 0; i < s.p.length; i++) if (GOAL[g](s, i)) n++; return n; };
   // How much of each goal is on the board now, counted the way the game counts it. If the game wants more than that, the rest still has to drop in.
-  const supply = (s, g) => { let n = 0; for (let i = 0; i < s.p.length; i++) if (GOAL[g](s, i)) n += g === 'jelly' ? s.jelly[i] : g === 'blocker' ? (s.lock[i] ? 1 : 0) + (s.p[i] >= 64 && typeOf(s.p[i]) !== T.MACHINE ? layersOf(s.p[i]) : 0) : 1; return n + (g === 'blocker' && s.balls && s.p.some(p => p >= 64 && p < 255 && typeOf(p) === T.MACHINE) ? s.balls : 0); };
+  const supply = (s, g) => { let n = 0; for (let i = 0; i < s.p.length; i++) if (GOAL[g](s, i)) n += g === 'jelly' ? s.jelly[i] : g === 'blocker' ? (s.lock[i] && s.only < 2 ? 1 : 0) + (blocks(s, i) && typeOf(s.p[i]) !== T.MACHINE ? layersOf(s.p[i]) : 0) : 1; return n + (g === 'blocker' && s.balls && s.p.some(p => p >= 64 && p < 255 && typeOf(p) === T.MACHINE) ? s.balls : 0); };
+  // A blocker goal can ask for every blocker, or for one kind only: the bubblegum, say, but not the marmalade around it. The number the game shows tells which.
+  // 0 = blockers and locks, 2 = blockers without locks, a piece type = only that kind.
+  function counts(s, need) {
+    if (!need || s.balls) return 0; const kinds = new Set(); for (const p of s.p) if (p >= 64 && p < 255 && ![T.INGR, T.SWIRL, T.CHOC, T.MACHINE].includes(typeOf(p))) kinds.add(typeOf(p));
+    let best = 0, off = Infinity; for (const only of [0, 2, ...(kinds.size > 1 ? kinds : [])]) { const d = Math.abs(supply({ ...s, only }, 'blocker') - need); if (d < off) { off = d; best = only; } }
+    return off <= 0.06 * need ? best : 0;
+  }
   const left = (s, goals) => { let n = 0; for (const g of goals) n += supply(s, g); return n; };
   const WIN = 1000, won = (s, opt) => !!opt.finish && remaining(s, opt.goals) === 0;
   // Layers under a dragon in a walled-off column, where no match can be made beside them. Only specials get there, so breaking one is worth more than it looks.
@@ -325,7 +338,7 @@ const Engine = (() => {
   let spare = null; // one board reused for every look, instead of a new one each time
   function greedy(s, opt) {
     let best = null; if (!spare || spare.p.length !== s.p.length || spare.cols !== s.cols) spare = clone(s); const t = spare;
-    for (const m of legalMoves(s, opt)) { t.p.set(s.p); t.lock.set(s.lock); t.jelly.set(s.jelly); t.target.set(s.target); t.balls = s.balls; t.feed = s.feed; t.exits = s.exits; const v = play(t, m, opt, rngFrom(99), unknownSpawn).score + potential(t, opt) + (won(t, opt) ? WIN : 0); if (!best || v > best.v) best = { m, v }; }
+    for (const m of legalMoves(s, opt)) { t.p.set(s.p); t.lock.set(s.lock); t.jelly.set(s.jelly); t.target.set(s.target); t.balls = s.balls; t.feed = s.feed; t.exits = s.exits; t.belt = s.belt; t.only = s.only; const v = play(t, m, opt, rngFrom(99), unknownSpawn).score + potential(t, opt) + (won(t, opt) ? WIN : 0); if (!best || v > best.v) best = { m, v }; }
     return best;
   }
 
@@ -344,9 +357,11 @@ const Engine = (() => {
   const dropper = (rng, pal) => kind => (kind === 3 && rng() < 0.35 /* 10 of 28 on level 356 */ ? T.SWIRL + 1 : pal[(rng() * pal.length) | 0]);
   function solve(state, user = {}) {
     if (user.balls) state = { ...state, balls: user.balls };
+    if (user.need && user.need.blocker && !state.only) state = { ...state, only: counts(state, user.need.blocker) };
     const opt = setup(state, user), turns = user.movesLeft || 0, depth = turns ? Math.min(turns, user.depth || 3) : user.depth || 3, last = turns > 0 && turns <= depth, had = left(state, opt.goals);
     const budget = user.timeMs || 700, maxRounds = user.rounds || 5000, t0 = Date.now(), base = potential(state, opt);
     let cand = legalMoves(state, opt).map(m => { const q = sureValue(state, m, opt); return { ...m, sure: q.value - base, info: q.r.info, made: q.r.made, combo: q.r.info.combo, n: 0, sum: 0, sq: 0, wins: 0, gone: 0, then: new Map() }; });
+    if (user.only) { const keep = new Set(user.only); cand = cand.filter(m => keep.has(m.a + ',' + m.b + ',' + !!m.tap)); }
     const D = depth, all = cand, seed = user.seed || 12345; let rounds = 0;
     for (; rounds < maxRounds && cand.length; rounds++) {
       if (!user.rounds && Date.now() - t0 > budget) break;
@@ -371,6 +386,7 @@ const Engine = (() => {
   function shuffle(s, rng) { const at = []; for (let i = 0; i < s.p.length; i++) if (isCandy(s.p[i]) && !s.lock[i]) at.push(i); for (let i = at.length - 1; i > 0; i--) { const j = (rng() * (i + 1)) | 0, t = s.p[at[i]]; s.p[at[i]] = s.p[at[j]]; s.p[at[j]] = t; } }
   function forecast(state, user, moves) {
     if (user.balls) state = { ...state, balls: user.balls };
+    if (user.need && user.need.blocker && !state.only) state = { ...state, only: counts(state, user.need.blocker) };
     const opt = setup(state, user), turns = user.movesLeft || 0, out = moves.map(m => ({ m: { a: m.a, b: m.b, tap: !!m.tap }, n: 0, wins: 0, rest: 0 })), G = opt.goals; let whole = 1; if (!G.length || !turns || (user.orderColors || []).length) return null;
     // What to clear of each goal. Swirls can keep dropping in, so those are counted as they go; more dragons or blockers than there are on the board can't be foreseen.
     const have = G.map(g => supply(state, g)), more = !!state.feed && state.feed.includes(3), aim = G.map((g, k) => { const need = user.need && user.need[g]; return need === null || need === undefined ? have[k] : g === 'swirl' && more ? need : need > have[k] * 1.1 + 1 ? NaN : Math.min(need, have[k]); });
@@ -400,6 +416,15 @@ const Engine = (() => {
     moves.sort((x, y) => (y.alive - x.alive) || y.value - x.value); return { ...list[0], moves, rounds: list.reduce((a, r) => a + r.rounds, 0), ms: Math.max(...list.map(r => r.ms)) };
   }
 
+  // More thinking about the moves still in the running, added to what was known. The move already on screen stays unless another is clearly ahead, so the advice doesn't flicker.
+  const keyOf = m => m.a + ',' + m.b + ',' + !!m.tap;
+  function refine(old, more) {
+    const live = new Map(more.moves.map(m => [keyOf(m), m.alive])), out = merge([old, more]), top = keyOf(old.moves[0]); for (const m of out.moves) m.alive = !!live.get(keyOf(m));
+    out.moves.sort((x, y) => (y.alive - x.alive) || y.value - x.value); const k = out.moves.findIndex(m => keyOf(m) === top), a = out.moves[0], b = out.moves[k];
+    if (k > 0 && b.alive && a.value - b.value < Math.hypot(a.se, b.se)) out.moves.unshift(...out.moves.splice(k, 1));
+    for (const m of out.moves) { const was = old.moves.find(q => keyOf(q) === keyOf(m)); if (was && was.ahead) m.ahead = was.ahead; } return out;
+  }
+
   // The move most likely to be best after this one, when it is the same in most of the simulated futures.
   function followUp(m, share = 0.5) { let n = 0, top = null; for (const q of m.then || []) { n += q[1]; if (!top || q[1] > top[1]) top = q; } return top && n >= 12 && top[1] >= share * n ? { a: Math.floor(top[0] / 1000), b: top[0] % 1000, share: top[1] / n } : null; }
 
@@ -415,6 +440,6 @@ const Engine = (() => {
   }
   const hasMatch = (s, opt = DEFAULTS) => findGroups(s, { ...opt, fishFromSquare: false }).length > 0;
 
-  return { EMPTY, UNKNOWN, BOMB, HOLE, T, PLAIN, SH, SV, WRAP, FISH, PRIMED, LOCK_NONE, LOCK_LICORICE, LOCK_MARM, DEFAULTS, candy, colorOf, specOf, isCandy, isSpecial, isBlocker, typeOf, layersOf, makeState, clone, parse, show, findGroups, legalMoves, play, solve, forecast, better, left, merge, greedy, settle, sureValue, potential, options, explain, followUp, pieceName, sealed, hasMatch, rngFrom, remaining };
+  return { EMPTY, UNKNOWN, BOMB, HOLE, T, PLAIN, SH, SV, WRAP, FISH, PRIMED, LOCK_NONE, LOCK_LICORICE, LOCK_MARM, DEFAULTS, candy, colorOf, specOf, isCandy, isSpecial, isBlocker, typeOf, layersOf, makeState, clone, parse, show, findGroups, legalMoves, play, solve, forecast, better, left, supply, counts, carry, merge, refine, keyOf, greedy, settle, sureValue, potential, options, explain, followUp, pieceName, sealed, hasMatch, rngFrom, remaining };
 })();
 if (typeof module !== 'undefined') module.exports = Engine;

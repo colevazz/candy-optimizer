@@ -73,3 +73,23 @@ test('exit marks count once they have been seen twice', () => {
   const V = require('../src/vision.js'), m = { looks: 50, dome: new Uint8Array(6), ring: new Uint8Array(6), exit: Uint8Array.from([0, 0, 0, 1, 5, 0]) }, is = [1, 1, 1, 1, 1, 1];
   assert.deepEqual([...V.flow(m, is, 3).exits], [0, 0, 0, 0, 1, 0]); assert.deepEqual([...V.flow({ ...m, looks: 3 }, is, 3).exits], [0, 0, 0, 1, 1, 1], 'too early to rule one out'); m.exit.fill(0); assert.equal(V.flow(m, is, 3).exits, null);
 });
+test('belts are read off their arrows and glowing ends, and stay unseen where there are none', () => {
+  const V = require('../src/vision.js'), { g, img, paint } = drawn(), cells = Array.from({ length: 15 }, () => ({ p: 73 })), band = [10, 78, 116], tip = [110, 220, 250];
+  const glow = r => { for (const [a, b] of [[-0.1, 0.06], [2.94, 3.1]]) { paint(r, 0, a, 0.1, b, 0.35, [120, 215, 245]); paint(r, 0, a, 0.35, b, 0.65, [45, 50, 135]); paint(r, 0, a, 0.65, b, 0.9, [120, 215, 245]); } };
+  assert.equal(V.belts(V.frame(img, g, cells, null, false), cells.map(() => 1), 3), null);
+  paint(1, 0, 0, 0.25, 3, 0.75, band); paint(3, 0, 0, 0.25, 3, 0.75, band); // row 2: arrows to the right; row 4: only its glowing ends show
+  for (const c of [0, 1]) paint(1, c, 0.9, 0.43, 0.98, 0.57, tip); glow(1); glow(3);
+  let m = null; for (let k = 0; k < 3; k++) m = V.frame(img, g, cells, m, false); const next = V.belts(m, cells.map(() => 1), 3);
+  assert.deepEqual(next, [-1, -1, -1, 4, 5, -1, -1, -1, -1, -1, 9, 10, -1, -1, -1]);
+  assert.deepEqual([...R.join(next)].slice(3, 12), [4, 5, 11, -1, -1, -1, 3, 9, 10]);
+});
+test('a played move shows which belt feeds which', () => {
+  const next = new Array(24).fill(-1); for (const r of [0, 2, 3]) for (let c = 0; c < 5; c++) next[r * 6 + c] = r * 6 + c + 1; // three belts to the right; really each one feeds itself
+  assert.equal(R.join(next)[5], 12); const real = Int16Array.from(next); real[5] = 0; real[17] = 12; real[23] = 18; let seen = {};
+  for (let k = 0; k < 40; k++) { const s = E.makeState(4, 6), r = E.rngFrom(900 + k); do for (let i = 0; i < 24; i++) s.p[i] = 1 + (r() * 6 | 0); while (E.hasMatch(s)); s.belt = real; const o = E.options(s, {}), m = E.legalMoves(s, o)[0]; if (!m) continue; const t = E.clone(s); E.play(t, m, o, r, () => 1 + (r() * 6 | 0)); const f = (q, n) => ({ rows: 4, cols: 6, p: q.p, lock: q.lock, jelly: q.jelly, target: q.target, movesLeft: n }); seen = R.watchBelts(next, seen, f(s, 10), f(t, 9)); }
+  const full = R.join(next, seen); assert.deepEqual([full[5], full[17], full[23]], [0, 12, 18]);
+});
+test('the last board, with no moves left, still belongs to the level that just ended', () => {
+  const a = { ...snap(deal(3)), movesLeft: 3 }, b = { ...snap(deal(8)), movesLeft: 0 }; assert.equal(R.follow(a, b).step, 'next'); assert.equal(R.follow(a, b, true).step, 'next');
+  assert.equal(R.follow({ ...a, movesLeft: 0 }, b, true).step, 'next', 'and a second look at it'); assert.equal(R.follow(a, { ...b, movesLeft: 24 }).step, 'new'); assert.equal(R.follow({ ...a, movesLeft: 0 }, { ...b, movesLeft: 24 }).step, 'new', 'the next try'); assert.equal(R.follow({ ...a, movesLeft: 20 }, b, true).step, 'new');
+});

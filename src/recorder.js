@@ -18,7 +18,7 @@ const Recorder = (() => {
     turn = { t: now(), step, ...t, picture: shot(crop, g.x - 0.1 * g.pw, g.y - 0.1 * g.ph, (g.cols + 0.2) * g.pw, (g.rows + 0.2) * g.ph, (g.cols + 0.2) * 60, 0.88), advice: null }; size += 3000; d.games[d.games.length - 1].turns.push(turn); glimpses = 5;
   }
   function ahead(res) { if (on && turn && turn.advice) for (const m of res.moves) if (m.ahead) { const q = turn.advice.moves.find(q => q.a === m.a && q.b === m.b && !!q.tap === !!m.tap); if (q) q.ahead = [m.ahead.wins, m.ahead.n]; } }
-  function advice(res) { if (on && turn && !turn.advice) turn.advice = { t: now(), ms: res.ms, rounds: res.rounds, depth: res.depth, moves: res.moves.map(m => ({ a: m.a, b: m.b, ...(m.tap && { tap: 1 }), value: +m.value.toFixed(2), se: +m.se.toFixed(2), sims: m.sims, wins: +m.wins.toFixed(3), gone: +m.gone.toFixed(1) })) }; }
+  function advice(res, more) { if (!on || !turn || (turn.advice && !more)) return; const was = turn.advice; turn.advice = { t: was ? was.t : now(), ...(was && { first: was.first || [was.moves[0] && was.moves[0].a, was.moves[0] && was.moves[0].b] }), ms: res.ms, rounds: res.rounds, depth: res.depth, moves: res.moves.map(m => ({ a: m.a, b: m.b, ...(m.tap && { tap: 1 }), value: +m.value.toFixed(2), se: +m.se.toFixed(2), sims: m.sims, wins: +m.wins.toFixed(3), gone: +m.gone.toFixed(1) })) }; }
   // The first moments after a board starts to change show which candies were swapped.
   function glimpse(crop, g, p) { if (on && turn && glimpses > 0) { glimpses--; event('move', { p: [...p], picture: shot(crop, g.x, g.y, g.cols * g.pw, g.rows * g.ph, g.cols * 30, 0.6) }); } }
   function phone(why, from, r) { if (on) event('phone', { why, picture: shot(from, r.x, r.y, r.w, r.h, 330, 0.6) }); }

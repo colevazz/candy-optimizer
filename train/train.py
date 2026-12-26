@@ -7,7 +7,7 @@ from PIL import Image
 D=sys.argv[1]; HO=sys.argv[sys.argv.index('--holdout')+1] if '--holdout' in sys.argv else None
 OUT=sys.argv[sys.argv.index('--out')+1] if '--out' in sys.argv else None
 rng=np.random.default_rng(int(os.environ.get("SEED",7))); N=14
-KIND=['hole','candy','bomb','F1','F2','F3','F4','F5','swirl','machine','chocolate','ingredient','ribbon','U2','jelly','bubbles','W1','W2','W3','W4','U1','U3']
+KIND=['hole','candy','bomb','F1','F2','F3','F4','F5','swirl','machine','chocolate','ingredient','ribbon','U2','jelly','bubbles','W1','W2','W3','W4','U1','U3','U4','U5']
 COL=['r','o','y','g','b','p']; SPEC=['','h','v','w','f']; LOCK=['none','licorice','marmalade','honey']
 def parse(l):
     if l=='.': return (0,-1,-1,0)
@@ -102,6 +102,10 @@ def aug(p,strong=True):
     p=p*rng.uniform(.86,1.13)+rng.normal(0,5,3)
     g=p.mean(2,keepdims=True); p=g+(p-g)*rng.uniform(.75,1.15)
     if rng.random()<.12: p=p.copy(); p[:rng.integers(1,4)]=[20,120,150]+rng.normal(0,10,3)   # cannon lip over the top edge
+    if rng.random()<.06: # the glow where a conveyor belt enters or leaves the board
+        p=p.copy(); k=rng.integers(1,4); w=np.linspace(rng.uniform(.5,1),.1,k)[None,:,None]; c=np.array([rng.uniform(60,190),rng.uniform(170,245),rng.uniform(235,255)])
+        if rng.random()<.5: p[:,:k]=p[:,:k]*(1-w)+c*w
+        else: p[:,-k:]=p[:,-k:]*(1-w[:,::-1])+c*w[:,::-1]
     if rng.random()<.06: # portal glow
         p=p.copy(); p[-2 if rng.random()<.5 else 0]=rng.uniform(120,255)
     return np.clip(p+rng.normal(0,rng.uniform(0,5),p.shape),0,255)

@@ -195,7 +195,7 @@ const Vision = (() => {
     return res;
   }
   // -> {p, lock, conf} using the engine's piece codes
-  const KIND = { hole: 255, bomb: 56, F1: 65, F2: 66, F3: 67, F4: 68, F5: 69, swirl: 73, machine: 113, chocolate: 81, ingredient: 121, ribbon: 67, gum: 138, U1: 137, U2: 138, U3: 139, bubbles: 113, jelly: 255, W1: 89, W2: 90, W3: 91, W4: 92 }, COLOR = { r: 1, o: 2, y: 3, g: 4, b: 5, p: 6 };
+  const KIND = { hole: 255, bomb: 56, F1: 65, F2: 66, F3: 67, F4: 68, F5: 69, swirl: 73, machine: 113, chocolate: 81, ingredient: 121, ribbon: 67, gum: 138, U1: 137, U2: 138, U3: 139, U4: 140, U5: 141, bubbles: 113, jelly: 255, W1: 89, W2: 90, W3: 91, W4: 92 }, COLOR = { r: 1, o: 2, y: 3, g: 4, b: 5, p: 6 };
   function decode(res) { // `kind` also names two pictures that only appear as goals: jelly, and bubbles from a machine
     const [k, c, sp, l] = res, kind = net.kinds[k[0]]; let p = KIND[kind], conf = k[1];
     if (kind === 'candy') { p = sp[0] * 8 + COLOR[net.colors[c[0]]]; conf = Math.min(conf, c[1], sp[1]); }
@@ -258,11 +258,33 @@ const Vision = (() => {
     for (let s = -2; s <= 2; s++) for (let t = -3; t <= 3; t++) { let v = 0, n = 0; for (let a = -8; a <= 8; a++) { if (!a) continue; const u = 0.5 + t * 0.02 + a * 0.02, y = 0.975 + s * 0.02 - Math.abs(a) * 0.0125, on = at(img, g, r, c, u, y), up = at(img, g, r, c, u, y - 0.055), dn = at(img, g, r, c, u, y + 0.055); if (!on || !up || !dn) continue; v += Math.max(-60, Math.min(120, Math.min(lum(on) - lum(up), lum(on) - lum(dn)))) / 3; n++; } if (n > 10) best = Math.max(best, v / n); }
     return best >= 22;
   }
+  // A conveyor belt is a dark band under the pieces, with a bright arrow tip where one square meets the next.
+  // Looks at the joint between a square and its right-hand (or lower) neighbour. 1 = moves right (down), -1 = left (up), 0 = no belt.
+  const bright = q => q && q[2] > 150 && q[1] > 120 && q[0] < 165 && q[2] - q[0] > 70 && q[1] > 0.66 * q[2], deep = q => q && q[0] < 48 && q[1] > 48 && q[1] < 118 && q[2] > 72 && q[2] < 158 && q[2] - q[0] > 62 && q[1] < 0.88 * q[2];
+  function beltAt(img, g, r, c, down) {
+    const look = (u, v) => (down ? at(img, g, r, c, v, u) : at(img, g, r, c, u, v)); let peak = 0, band = 0;
+    for (const v of [0.47, 0.5, 0.53]) for (let j = 0; j < 14; j++) { const q = look(0.9 + 0.01 * j, v); if (bright(q)) peak = Math.max(peak, q[1]); }
+    if (!peak) return 0;
+    // Beside the tip an arrow to the left is already as wide as the joint, and one to the right has ended: there it is as dark as the band.
+    const side = lines => { let sum = 0, n = 0; for (const v of lines) for (const u of [0.965, 0.975, 0.985, 0.995]) { const q = look(u, v); if (q && q[2] - q[0] > 45 && q[0] < 130 && q[1] > 0.5 * q[2]) { sum += q[1]; n++; } if (deep(look(u - 0.055, v)) || deep(q)) band++; } return n > 5 ? sum / n : null; };
+    const a = side([0.34, 0.37, 0.4]), b = side([0.6, 0.63, 0.66]); if (a === null || b === null || band < 8) return 0; const k = (a + b) / 2 / peak; return k < 0.4 && k > 0.24 ? 1 : k > 0.45 && k < 0.85 ? -1 : 0;
+  }
+  // Two plain candies leave the corners of their joint free. No band there means no belt.
+  const bareAt = (img, g, r, c, down) => { let n = 0; for (const v of [0.38, 0.62]) for (let j = -3; j <= 3; j++) { const u = 1 + 0.014 * j, q = down ? at(img, g, r, c, v, u) : at(img, g, r, c, u, v); if (deep(q)) n++; } return !n; };
+  // The glowing ring, seen from the side, where a belt leaves the board or comes in: cyan above and below a dark blue middle, on a square's outer edge.
+  function gateAt(img, g, r, c, down, far) {
+    const look = (u, v) => { const e = far ? 1 - u : u; return down ? at(img, g, r, c, v, e) : at(img, g, r, c, e, v); }; let ring = 0, mid = 0;
+    for (const v of [0.18, 0.22, 0.78, 0.82]) { let n = 0; for (let j = 0; j < 7; j++) { const q = look(-0.07 + 0.02 * j, v); if (q && q[1] > 150 && q[2] > 205 && q[0] < 185 && q[2] - q[0] > 60) n++; } if (n > 1) ring++; }
+    for (const v of [0.46, 0.5, 0.54]) { let n = 0; for (let j = 0; j < 8; j++) { const q = look(-0.06 + 0.02 * j, v); if (q && q[0] < 75 && q[1] < 85 && q[2] > 95 && q[2] < 190) n++; } if (n > 1) mid++; }
+    return ring > 2 && mid > 1;
+  }
   // Adds one look at the board to what is known about its frame. `m` starts as null and lasts as long as the level.
   function frame(img, g, cells, m, dragons) {
-    const n = cells.length, C = g.cols; if (!m || m.dome.length !== n) m = { looks: 0, dome: new Uint8Array(n), ring: new Uint8Array(n), exit: new Uint8Array(n) }; if (++m.looks > 240) { m.looks >>= 1; for (const a of [m.ring, m.exit]) for (let i = 0; i < n; i++) a[i] >>= 1; } // keep the shares, fade the past
+    const n = cells.length, C = g.cols; if (!m || m.dome.length !== n) m = { looks: 0, dome: new Uint8Array(n), ring: new Uint8Array(n), exit: new Uint8Array(n), on: [new Uint8Array(n), new Uint8Array(n)] /* belts moving right, down */, back: [new Uint8Array(n), new Uint8Array(n)] /* left, up */, bare: [new Uint8Array(n), new Uint8Array(n)], gate: [0, 1, 2, 3].map(() => new Uint8Array(n)) /* belt ends: left, right, top, bottom */ }; if (++m.looks > 240) { m.looks >>= 1; for (const a of [m.ring, m.exit, ...m.on, ...m.back, ...m.bare, ...m.gate]) for (let i = 0; i < n; i++) a[i] >>= 1; } // keep the shares, fade the past
     const add = (a, i) => { a[i]++; }, open = i => i >= 0 && i < n && cells[i].p !== 255;
-    for (let i = 0; i < n; i++) { const r = (i / C) | 0, c = i % C; if (cells[i].dome) { m.dome[i] = Math.max(m.dome[i], cells[i].dome); continue; } if (!open(i)) continue; if (r && !open(i - C) && ringAt(img, g, r, c)) add(m.ring, i); if (dragons && !open(i + C) && exitAt(img, g, r, c)) add(m.exit, i); }
+    for (let i = 0; i < n; i++) { const r = (i / C) | 0, c = i % C; if (cells[i].dome) { m.dome[i] = Math.max(m.dome[i], cells[i].dome); continue; } if (!open(i)) continue; if (r && !open(i - C) && ringAt(img, g, r, c)) add(m.ring, i); if (dragons && !open(i + C) && exitAt(img, g, r, c)) add(m.exit, i);
+      if ((!c || !open(i - 1)) && gateAt(img, g, r, c, 0, false)) add(m.gate[0], i); if ((c === C - 1 || !open(i + 1)) && gateAt(img, g, r, c, 0, true)) add(m.gate[1], i); if (!open(i - C) && gateAt(img, g, r, c, 1, false)) add(m.gate[2], i); if (!open(i + C) && gateAt(img, g, r, c, 1, true)) add(m.gate[3], i);
+      for (const d of [0, 1]) { const j = d ? i + C : i + 1; if ((d || c + 1 < C) && open(j)) { const k = beltAt(img, g, r, c, d); if (k) add(k > 0 ? m.on[d] : m.back[d], i); else if (cells[i].p < 8 && cells[j].p < 8 && !cells[i].lock && !cells[j].lock && bareAt(img, g, r, c, d)) add(m.bare[d], i); } } }
     return m;
   }
   // What that means for falling candies and leaving dragons, in the engine's terms. `is` tells which squares belong to the board.
@@ -271,6 +293,25 @@ const Vision = (() => {
     for (let i = 0; i < n; i++) { if (!is[i]) continue; const c = i % cols; if (i >= cols && !is[i - cols]) { feed[i] = m.dome[i - cols] ? (m.dome[i - cols] === 2 ? 3 : 1) : above[c] && m.ring[i] * 4 <= m.looks ? 2 : 0; if (feed[i]) odd = true; } above[c] = 1; if (m.exit[i] > enough) marked = true; }
     if (marked) for (let i = 0; i < n; i++) if (is[i]) { let last = true; for (let j = i + cols; j < n; j += cols) if (is[j]) last = false; exits[i] = m.exit[i] > enough || (last && m.looks < 40 /* too early to say that a mark is missing */) ? 1 : 0; }
     return { feed: odd ? feed : null, exits: marked ? exits : null };
+  }
+  // The belts: for every square the one its piece moves to after a move, or -1. null = there are none.
+  // Wide pieces hide some of the arrows, so a stretch of squares with arrows that agree is one belt, up to where the board ends or the floor shows no band.
+  // A stretch that glows at both ends is a belt too; until an arrow shows, it runs against the belt nearest to it.
+  function belts(m, is, cols) {
+    const n = is.length, rows = n / cols, next = new Array(n).fill(-1); let any = false;
+    for (const d of [0, 1]) {
+      const len = d ? rows : cols, sure = [], open = [], lay = ({ a, b, e }, way) => { any = true; for (let k = b; k < e; k++) { const q = sq(a, k), t = sq(a, k + 1); if (way > 0) next[q] = t; else next[t] = q; } }, sq = (a, b) => (d ? b * cols + a : a * cols + b);
+      for (let a = 0; a < (d ? cols : rows); a++) for (let b = 0; b < len;) {
+        if (!is[sq(a, b)]) { b++; continue; } let e = b; const floor = q => m.bare[d][q] > 1 + m.on[d][q] + m.back[d][q]; while (e + 1 < len && is[sq(a, e + 1)] && !floor(sq(a, e))) e++;
+        let on = 0, back = 0, spots = 0; for (let k = b; k < e; k++) { const q = sq(a, k); on += m.on[d][q]; back += m.back[d][q]; if (m.on[d][q] + m.back[d][q]) spots++; }
+        const glow = 2 * Math.min(m.gate[2 * d][sq(a, b)], m.gate[2 * d + 1][sq(a, e)]) > m.looks, run = { a, b, e };
+        if (e > b && on + back > 1 && Math.max(on, back) >= 5 * Math.min(on, back) && (glow || spots > 1)) sure.push({ ...run, way: on > back ? 1 : -1 }); else if (e > b && glow && on + back < 2) open.push(run);
+        b = e + 1;
+      }
+      for (const q of sure) lay(q, q.way);
+      for (const near = q => sure.reduce((x, y) => (Math.abs(y.a - q.a) < Math.abs(x.a - q.a) ? y : x)); open.length && sure.length;) { open.sort((x, y) => Math.abs(near(y).a - y.a) - Math.abs(near(x).a - x.a)); const q = open.pop(); q.way = -near(q).way; sure.push(q); lay(q, q.way); }
+    }
+    return any ? next : null;
   }
   const strange = q => q.p === 255 && !q.taught && q.conf < 0.95 && busy(q.v) > 11 /* art it has learned to ignore, like the gift box, scores higher */;
   function readBoard(img, g, lessons) {
@@ -306,6 +347,6 @@ const Vision = (() => {
     return seen > 2 ? w : g;
   }
 
-  return { hsv, hueClass, shrink, blobs, detectGrids, extendGrid, patch, unpack, load, infer, readBoard, findBoard, jellyAt, rimVisible, domeAt, frame, flow, hiddenJelly, countedJelly, look, apart, busy, N };
+  return { hsv, hueClass, shrink, blobs, detectGrids, extendGrid, patch, unpack, load, infer, readBoard, findBoard, jellyAt, rimVisible, domeAt, beltAt, bareAt, gateAt, frame, flow, belts, hiddenJelly, countedJelly, look, apart, busy, N };
 })();
 if (typeof module !== 'undefined') module.exports = Vision;

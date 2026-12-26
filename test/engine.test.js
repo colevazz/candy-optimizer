@@ -104,3 +104,28 @@ test('the look-ahead only decides between moves that are nearly tied, and only o
   assert.equal(E.better([m(20, 100), m(19, 200)]), 1); assert.equal(E.better([m(20, 100), m(19, 104)]), 0, 'too close'); assert.equal(E.better([m(20, 100), m(9, 300)]), 0, 'clearly worse now'); assert.equal(E.better([m(20, 100), m(19, 200, 400, false)]), 0);
   assert.equal(E.better([m(20, 100), m(19, 200), m(18.5, 300)]), 2); assert.equal(E.better([{ value: 3, se: 1, alive: true }]), 0); assert.equal(E.better([]), 0);
 });
+test('conveyor belts move their pieces one square after every move, webs and all, and can make new matches', () => {
+  const s = E.parse(`r g r r b
+    o p y o r
+    r r b xS g
+    p o y p o`); s.belt = new Int16Array(20).fill(-1); for (let c = 0; c < 4; c++) s.belt[c + 10] = c + 11; s.belt[14] = 10;
+  const t = E.clone(s); E.carry(t); assert.deepEqual([...t.p.slice(10, 15)], [4, 1, 1, 5, 73]); assert.deepEqual([...t.lock.slice(10, 15)], [0, 0, 0, 0, 1]); assert.deepEqual([...s.p.slice(10, 15)], [1, 1, 5, 73, 4], 'a copy moves on its own');
+  // the move clears nothing on the belt; the belt then brings the blue under two blues
+  const q = E.parse(`g y b r
+    y g b p
+    g p r o
+    o b p y`); q.belt = new Int16Array(16).fill(-1); q.belt[12] = 13; q.belt[13] = 14; q.belt[14] = 15; q.belt[15] = 12;
+  const still = E.clone(q); still.belt = null; const opt = E.options(q, { fishFromSquare: false }), go = b => E.play(b, { a: 4, b: 5 }, opt, E.rngFrom(3), () => E.UNKNOWN); go(q); go(still);
+  assert.equal(still.p[13], 5); assert.equal(q.p[14] === 5 || q.p[14] === E.UNKNOWN, true); assert.equal(q.p[12], 3);
+});
+test('a blocker goal that counts one kind only is recognised from its number', () => {
+  const s = E.parse(`mU5 r F2
+    xg U4 b`); assert.equal(E.supply(s, 'blocker'), 13); assert.equal(E.counts(s, 13), 0); assert.equal(E.counts(s, 11), 2); assert.equal(E.counts(s, 9), E.T.GUM); assert.equal(E.counts(s, 2), E.T.FROST); assert.equal(E.counts(s, 40), 0);
+  s.only = E.T.GUM; assert.equal(E.supply(s, 'blocker'), 9); s.p[0] = s.p[4] = 1; assert.equal(E.remaining(s, ['blocker']), 0, 'frosting and webs may stay');
+});
+test('thinking on keeps the move on screen unless another is clearly ahead', () => {
+  const m = (a, value, se, alive = true) => ({ a, b: a + 1, tap: false, value, se, sims: 100, wins: 0, gone: 0, alive, then: [], made: [] }), R = moves => ({ moves, rounds: 100, ms: 1 });
+  const old = R([m(0, 10, 1), m(4, 9.5, 1), m(8, 2, 1)]);
+  assert.equal(E.refine(old, R([m(4, 10.8, 1), m(0, 10, 1)])).moves[0].a, 0); assert.equal(E.refine(old, R([m(4, 20, 1), m(0, 10, 1)])).moves[0].a, 4);
+  const r = E.refine(old, R([m(4, 20, 1), m(0, 10, 1)])); assert.equal(r.moves.length, 3); assert.equal(r.moves.find(x => x.a === 8).alive, false); assert.equal(r.moves[0].sims, 200);
+});
