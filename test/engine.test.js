@@ -89,11 +89,11 @@ test('a webbed candy in a match only loses its web and leaves its neighbours who
   const a = go('g F2 b\nxr y g\no r r\nr b g', [3, 0], [2, 0]); assert.equal(a.s.p[1], E.T.FROST + 2);
   const b = go('y xF2 b g\nr xr o y\no g r b', [2, 2], [1, 2]); assert.equal(E.layersOf(b.s.p[1]), 2); assert.equal(b.s.lock[1], 1, 'beside the webbed one'); assert.equal(b.s.lock[5], 0);
 });
-test('looking ahead to the last move: easy levels finish, hopeless ones do not, unknowable ones are left out', () => {
+test('looking ahead to the last move: easy levels finish, hopeless ones do not, and without the moves left there is no answer', () => {
   const s = E.parse('r o y g\no r g y\nr y r o\ng g o y'); s.jelly[10] = 1; const u = { goals: ['jelly'], need: { jelly: 1 }, rounds: 30 }, m = E.solve(s, { ...u, movesLeft: 9, rounds: 6 }).moves.slice(0, 2);
   const easy = E.forecast(s, { ...u, movesLeft: 9 }, m); assert.equal(easy.length, m.length); assert.ok(easy.every(q => q.n === 30 && q.wins > 24));
   s.jelly.fill(2); const hard = E.forecast(s, { ...u, need: { jelly: 32 }, movesLeft: 1 }, m); assert.ok(hard.every(q => q.wins === 0 && q.rest > 0));
-  assert.equal(E.forecast(s, { goals: ['ingredient'], need: { ingredient: 3 }, movesLeft: 9, rounds: 2 }, m), null, 'dragons still to come'); assert.equal(E.forecast(s, { goals: ['jelly'], rounds: 2 }, m), null, 'moves left not known');
+   assert.equal(E.forecast(s, { goals: ['jelly'], rounds: 2 }, m), null, 'moves left not known');
 });
 test('the average of what goes counts the candies that fall after', () => {
   const s = E.parse('r o y g b\no r g y p\nr y r o g\ng b o y b\np g b o r'); s.jelly.fill(1); const m = E.solve(s, { goals: ['jelly'], need: { jelly: 25 }, movesLeft: 12, rounds: 40 }).moves; assert.ok(m.every(q => q.gone >= q.info.jelly - 1e-9)); assert.ok(m.some(q => q.gone > q.info.jelly));
@@ -128,4 +128,29 @@ test('thinking on keeps the move on screen unless another is clearly ahead', () 
   const old = R([m(0, 10, 1), m(4, 9.5, 1), m(8, 2, 1)]);
   assert.equal(E.refine(old, R([m(4, 10.8, 1), m(0, 10, 1)])).moves[0].a, 0); assert.equal(E.refine(old, R([m(4, 20, 1), m(0, 10, 1)])).moves[0].a, 4);
   const r = E.refine(old, R([m(4, 20, 1), m(0, 10, 1)])); assert.equal(r.moves.length, 3); assert.equal(r.moves.find(x => x.a === 8).alive, false); assert.equal(r.moves[0].sims, 200);
+});
+test('power-ups do what the game says, and cost no move: belts stand still and chocolate does not grow', () => {
+  const O = E.options(E.parse('r o y g'), { fishFromSquare: false }), use = (s, m) => E.play(s, m, O, E.rngFrom(4), U);
+  let s = E.parse('r o y g\nF2 g b o\nxr y C1 b\ng b o y'); s.belt = Int16Array.from({ length: 16 }, (_, i) => (i > 11 && i < 15 ? i + 1 : i === 15 ? 12 : -1)); const row = [...s.p.slice(12)];
+  use(s, { use: 'hammer', a: 4, b: 4 }); assert.equal(s.p[4], E.T.FROST + 1, 'one layer'); use(s, { use: 'hammer', a: 8, b: 8 }); assert.equal(s.lock[8], 0); assert.equal(s.p[8], 1, 'only the web goes'); assert.deepEqual([...s.p.slice(12)], row); assert.equal(s.p.filter(p => p === E.T.CHOC + 1).length, 1);
+  s = E.parse('r o y g\no rh b y\ny g o b'); assert.equal(use(s, { use: 'hammer', a: 5, b: 5 }).info.candies, 4, 'a special goes off');
+  s = E.parse('r r y r\no y b o\ny g o b'); assert.equal(use(s, { use: 'switch', a: 2, b: 3 }).info.candies, 3); s = E.parse('r o\ny g'); assert.equal(use(s, { use: 'switch', a: 0, b: 1 }).info.candies, undefined); assert.deepEqual([...s.p.slice(0, 2)], [2, 1], 'needs no match');
+  s = E.parse('r o\ny g'); use(s, { use: 'brush', a: 0, b: E.SV }); assert.equal(E.pieceName(s.p[0]), 'red striped candy'); assert.equal(E.specOf(s.p[0]), E.SV);
+  s = E.parse('F2 o y\nr F1 g\ny b I'); use(s, { use: 'party', a: -1, b: -1 }); assert.equal(s.p[0], E.T.FROST + 1); assert.ok(!s.p.includes(E.T.FROST + 2));
+  s = E.parse(Array.from({ length: 7 }, (_, r) => Array.from({ length: 7 }, (_, c) => 'roygb'[(r * 2 + c) % 5]).join(' ')).join('\n')); assert.ok(use(s, { use: 'ufo', a: -1, b: -1 }).info.candies >= 12);
+});
+test('the end of the level can be foreseen when the game counts more than is in sight, and for colors to collect', () => {
+  const s = E.parse('r o y g\no r g y\nF1 y r o\ng g o y'), L = E.outlook(s, { goals: ['blocker', 'ingredient'], need: { blocker: 3, ingredient: 2 }, movesLeft: 20 });
+  assert.equal(E.supply(L.state, 'blocker'), 3, 'unseen layers are put in'); const w = L.start(E.rngFrom(2)); assert.equal(w.rest(), 5); for (let i = 0; i < 12; i++) w.play(w.quick()); assert.ok(w.s.p.includes(E.T.INGR + 1) || w.rest() < 5, 'the dragons drop in');
+  const c = { goals: [], orderColors: [1], need: { colors: { 1: 6 } }, rounds: 20 }, m = [{ use: 'none', a: 0, b: 0 }]; assert.ok(E.forecast(s, { ...c, movesLeft: 15 }, m)[0].wins > 12); assert.equal(E.forecast(s, { ...c, need: { colors: { 1: 90 } }, movesLeft: 2 }, m)[0].wins, 0); assert.equal(E.forecast(s, { ...c, need: {}, movesLeft: 9 }, m), null, 'number not known');
+});
+test('a power-up is advised where it wins games, and saved while it would win as many at the end', () => {
+  const s = E.parse('r o y g b\no r g y p\ny g b F1 o\ng b o y r\nr y g b o'), u = { goals: ['blocker'], need: { blocker: 1 }, movesLeft: 1, rounds: 30 }, at = E.spots(s, u, ['hammer', 'ufo']); assert.deepEqual({ ...at[0] }, { use: 'hammer', a: 13, b: 13 }); assert.ok(at.some(m => m.use === 'ufo'));
+  const [n, h] = E.forecast(s, u, [{ use: 'none', a: 0, b: 0 }, at[0]]); assert.equal(h.wins, 30); assert.ok(n.wins <= 30);
+  const f = (wins, near) => { const ends = new Array(41).fill(0); ends[near] = 400 - wins; return { n: 400, wins, rest: 0, ends }; };
+  const now = E.worth(f(100, 20), f(240, 9), f(100, 20), 10), keep = E.worth(f(100, 2), f(180, 1), f(100, 2), 10), no = E.worth(f(100, 9), f(108, 9), f(100, 9), 10);
+  assert.ok(now.use && now.now > now.without + 0.2); assert.equal(no.use, false); assert.ok(E.chance({ wins: 200, n: 400 }, 20) > 0.6 && Math.abs(E.chance({ wins: 200, n: 400 }, 1) - 0.5) < 0.05); assert.ok(keep.keep >= keep.without);
+});
+test('refills use every color of the level, not only those in sight', () => {
+  const s = E.parse('b o b o\no b o b\nb o b o'), n = u => E.options(s, u).palette.slice().sort().join(''); assert.equal(n({}), '2456'); assert.equal(n({ colors: 5 }), '12456'); assert.equal(n({ hues: [1, 3, 5, 2] }), '1235');
 });

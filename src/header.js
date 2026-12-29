@@ -118,7 +118,9 @@ const Header = (() => {
   // Which setting a goal's picture stands for. `known` holds pictures the player has named before.
   function goalOf(v, known = []) {
     let near = null, d = 18; for (const k of known) { const q = differ(v, k.v); if (q < d) { d = q; near = k; } } if (near) return { goal: near.goal, color: near.color || 0, named: true };
-    const q = V.look(v), k = q.kind; if (q.sure[0] < 0.6 || k === 'hole') return { goal: null, color: 0 };
+    const q = V.look(v), k = q.kind;
+    if (k === 'jelly' || k === 'hole') { const [r, g, b] = [0, 1, 2].map(c => { let t = 0; for (let i = c; i < v.length; i += 3) t += v[i]; return t / (v.length / 3); }); if (b > 194 && b - r > 65 && g - r > 6 && g - r < 30) return { goal: 'jelly', color: 0, balls: false }; } // see-through, so it is easily taken for an empty square; its pale blue is its own
+    if (q.sure[0] < 0.6 || k === 'hole') return { goal: null, color: 0 };
     if (k === 'candy') return { goal: null, color: q.sure[1] > 0.6 && (q.p < 8 || q.sure[2] < 0.8) ? q.p & 7 : 0 }; // plain candies are a colour to collect; specials have no setting
     return { goal: { swirl: 'swirl', chocolate: 'choc', ingredient: 'ingredient', jelly: 'jelly' }[k] || (k === 'bomb' ? null : 'blocker'), color: 0, balls: k === 'bubbles' };
   }
@@ -138,6 +140,25 @@ const Header = (() => {
     const tidy = runs.every((r, k) => Math.abs((r[0] + r[1]) / 2 - mid - off[k] * U) < 0.22 * U && r[1] - r[0] < 1.12 * U); // icons sit at fixed places: when one is hidden by something flying past, the rest don't line up
     return { im, panel: p, tidy, moves: number(moveDigits(im, p)), goals: runs.map((r, k) => ({ cx: mid + off[k] * U, box: [Math.max(0, Math.round((r[0] + r[1]) / 2 - 0.5 * U)), p.t + Math.round(0.08 * U), U], v: icon(im, p, mid + off[k] * U, 0.92), count: number(countDigits(im, r[0] - 2, r[1] + 3, p)) ?? number(countDigits(im, r[0] - 2, r[1] + 3, p, soft)) ?? (ticked(im, r[0], r[1], p) ? 0 : null) })), up: up - p.t / U + 0.35 };
   }
-  return { U, DW, DH, blobs, split, navy, lift, findPanel, moveDigits, countDigits, icons, icon, shape, digit, load, goalOf, differ, likeness, read };
+  // The bar of power-ups at the bottom of the phone: five round blue buttons in fixed places, always in the same order. A pale badge shows how many the player has; a green plus means none.
+  const SLOTS = [-2.19, -0.76, 0.66, 2.09, 3.52], POWER = ['switch', 'ufo', 'hammer', 'party', 'brush'];
+  function bar(img, g) { // -> [{use, count}] with count 0 for none and null when there are some but the number can't be read; null when the bar isn't in sight
+    const cx = g.x + g.cols * g.pw / 2, top = g.y + g.rows * g.ph, tall = Math.min(9, (img.height - top) / g.pw); if (tall < 1.4) return null;
+    const im = lift(img, g.pw, cx - 4.8 * g.pw, top, 9.6, tall), px = (x, y) => { const i = (Math.min(im.h - 1, Math.max(0, Math.round(y))) * im.w + Math.min(im.w - 1, Math.max(0, Math.round(x)))) * 3; return [im.d[i], im.d[i + 1], im.d[i + 2]]; };
+    const blue = q => q[2] > 150 && q[0] < 120 && q[1] > 105 && q[2] - q[0] > 85 && q[1] - q[0] > 45, rim = []; for (let k = 0; k < 12; k++) { const t = (95 + k * 20) * Math.PI / 180; rim.push([Math.cos(t), Math.sin(t)]); } // the badge covers the lower right
+    let best = null;
+    for (let y = 0.6 * U; y < im.h - 0.45 * U; y += 2) for (let dx = -0.3 * U; dx <= 0.3 * U; dx += 3) {
+      let all = 0, low = 1; for (const o of SLOTS) { const x = (4.8 + o) * U + dx; let n = 0; for (const [a, b] of rim) if (blue(px(x + a * 0.52 * U, y + b * 0.52 * U)) && !blue(px(x + a * 0.76 * U, y + b * 0.76 * U))) n++; const q = n / rim.length; all += q; if (q < low) low = q; if (low < 0.5) break; }
+      if (low >= 0.5 && (!best || all > best.all)) best = { all, x: dx, y };
+    }
+    if (!best || best.all < 3.4) return null;
+    return SLOTS.map((o, k) => {
+      const x = (4.8 + o) * U + best.x + 0.49 * U, y = best.y + 0.43 * U; let green = 0, pale = 0, n = 0; for (let a = -9; a <= 9; a += 2) for (let b = -9; b <= 9; b += 2) if (a * a + b * b < 90) { const [r, h, l] = px(x + a, y + b); n++; if (h > r + 50 && h > l + 30) green++; else if (r > 205 && h > 195 && l > 165) pale++; }
+      if (green > 0.35 * n) return { use: POWER[k], count: 0 }; if (pale < 0.25 * n) return { use: POWER[k], count: undefined };
+      const ds = blobs(im, x - 0.24 * U, y - 0.2 * U, x + 0.24 * U, y + 0.2 * U, (r, h, l) => r < 175 && h < 130 && l < 120).filter(b => !b.cut && b.h > 0.14 * U && b.h < 0.36 * U && b.n > 8);
+      return { use: POWER[k], count: ds.length ? number(ds) : null };
+    });
+  }
+  return { U, DW, DH, blobs, split, navy, lift, findPanel, moveDigits, countDigits, icons, icon, shape, digit, load, goalOf, differ, likeness, read, bar };
 })();
 if (typeof module !== 'undefined') module.exports = Header;

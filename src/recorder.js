@@ -19,11 +19,12 @@ const Recorder = (() => {
   }
   function ahead(res) { if (on && turn && turn.advice) for (const m of res.moves) if (m.ahead) { const q = turn.advice.moves.find(q => q.a === m.a && q.b === m.b && !!q.tap === !!m.tap); if (q) q.ahead = [m.ahead.wins, m.ahead.n]; } }
   function advice(res, more) { if (!on || !turn || (turn.advice && !more)) return; const was = turn.advice; turn.advice = { t: was ? was.t : now(), ...(was && { first: was.first || [was.moves[0] && was.moves[0].a, was.moves[0] && was.moves[0].b] }), ms: res.ms, rounds: res.rounds, depth: res.depth, moves: res.moves.map(m => ({ a: m.a, b: m.b, ...(m.tap && { tap: 1 }), value: +m.value.toFixed(2), se: +m.se.toFixed(2), sims: m.sims, wins: +m.wins.toFixed(3), gone: +m.gone.toFixed(1) })) }; }
+  const odds = o => { if (on && turn) turn.odds = o; }, power = items => { if (on && turn) turn.power = items.map(o => ({ ...o.m, n: o.n, without: +o.without.toFixed(3), now: +o.now.toFixed(3), keep: +o.keep.toFixed(3), when: o.use ? 'now' : 'keep' })); };
   // The first moments after a board starts to change show which candies were swapped.
   function glimpse(crop, g, p) { if (on && turn && glimpses > 0) { glimpses--; event('move', { p: [...p], picture: shot(crop, g.x, g.y, g.cols * g.pw, g.rows * g.ph, g.cols * 30, 0.6) }); } }
   function phone(why, from, r) { if (on) event('phone', { why, picture: shot(from, r.x, r.y, r.w, r.h, 330, 0.6) }); }
   const says = text => { if (on && text !== last) { last = text; event('says', { text }); } };
   function tick() { if (!on) return; const n = performance.now(); if (beat && n - beat > 1500) event('stall', { ms: Math.round(n - beat) }); beat = n; } // the page itself stopped for a while
   const strip = c => shot(c, 0, 0, c.width, c.height, 420, 0.8); // the goals and moves
-  return { start, stop, strip, board, advice, ahead, glimpse, phone, says, event, tick, discard: () => { d = null; on = false; turn = null; }, get on() { return on; }, get data() { return d; }, get bytes() { return size; } };
+  return { start, stop, strip, board, advice, ahead, odds, power, glimpse, phone, says, event, tick, discard: () => { d = null; on = false; turn = null; }, get on() { return on; }, get data() { return d; }, get bytes() { return size; } };
 })();

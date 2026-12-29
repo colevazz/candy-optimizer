@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Candy Optimizer</title>
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#faf5f7,#1b1220);--panel:light-dark(#fff,#271a2e);--ink:light-dark(#2b1330,#f6ecf6);--soft:light-dark(#715a75,#b9a3bf);--line:light-dark(#e9dce6,#3d2b46);--hot:light-dark(#c81d6e,#ff5fa6);--hotink:light-dark(#fff,#2b0a1b);--warn:light-dark(#8a5200,#ffc46b);--warnbg:light-dark(#fff1d9,#3b2a12)}
+:root{color-scheme:light dark;--bg:light-dark(#faf5f7,#1b1220);--panel:light-dark(#fff,#271a2e);--ink:light-dark(#2b1330,#f6ecf6);--soft:light-dark(#715a75,#b9a3bf);--line:light-dark(#e9dce6,#3d2b46);--hot:light-dark(#c81d6e,#ff5fa6);--hotink:light-dark(#fff,#2b0a1b);--cool:light-dark(#0077ab,#5cc8f5);--coolink:light-dark(#fff,#04222f);--warn:light-dark(#8a5200,#ffc46b);--warnbg:light-dark(#fff1d9,#3b2a12)}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 ui-rounded,"SF Pro Rounded","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
 header{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;padding:12px 20px;border-bottom:1px solid var(--line)}
@@ -27,10 +27,14 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 370px;gap:20px;padding:20p
 #status{font-size:14px;color:var(--soft);min-height:21px;margin:10px 2px}
 #status.warn{color:var(--warn);background:var(--warnbg);padding:8px 12px;border-radius:10px}
 #move{font-size:22px;font-weight:750;line-height:1.25;margin:0 0 6px;text-wrap:balance}#why{margin:0;color:var(--soft)}
-#others{list-style:none;margin:0;padding:0}
-#others button{display:block;width:100%;text-align:left;border:0;border-top:1px solid var(--line);border-radius:0;padding:10px 2px;font-weight:600;background:none}
-#others small{display:block;color:var(--soft);font-weight:400;font-size:13px}
+#others,#powers{list-style:none;margin:0;padding:0}
+#others button,#powers button{display:block;width:100%;text-align:left;border:0;border-top:1px solid var(--line);border-radius:0;padding:10px 2px;font-weight:600;background:none}
+#others small,#powers small{display:block;color:var(--soft);font-weight:400;font-size:13px}
 .bar{display:block;height:4px;border-radius:2px;background:var(--hot);margin-top:6px;opacity:.7}
+#odds{font-size:34px;font-weight:800;line-height:1.1;margin:0;font-variant-numeric:tabular-nums}#odds.old{opacity:.55}
+#oddsbar{height:8px;border-radius:4px;background:var(--line);margin-top:8px;overflow:hidden}#oddsfill{display:block;height:100%;border-radius:4px;background:var(--cool);transition:width .4s}@media(prefers-reduced-motion:reduce){#oddsfill{transition:none}}
+#powersay{margin:0 0 6px;font-weight:600}#powercard.go{border-color:var(--cool);box-shadow:0 0 0 1px var(--cool)}#powercard.go #powersay{font-size:17px;line-height:1.3}#powers button[aria-pressed=true]{color:var(--cool)}
+#owned button[aria-pressed=true]{background:var(--cool);color:var(--coolink)}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chips button{min-height:34px;padding:5px 11px;font-size:14px}
 .chips button[aria-pressed=true]{background:var(--hot);color:var(--hotink);border-color:transparent}
@@ -51,7 +55,7 @@ select{font:inherit;padding:7px 10px;min-height:36px;border:1px solid var(--line
 </head>
 <body>
 <header>
-  <h1>Candy Optimizer <span class="hint" style="font-weight:400">version 16</span></h1>
+  <h1>Candy Optimizer <span class="hint" style="font-weight:400">version 17</span></h1>
   <button id="share" class="main">Share game window</button>
   <button id="pop" hidden>Pop out on top</button>
   <button id="again" hidden>Find board again</button>
@@ -102,6 +106,9 @@ select{font:inherit;padding:7px 10px;min-height:36px;border:1px solid var(--line
   </section>
   <aside>
     <div class="card" aria-live="polite"><h2>Best move</h2><p id="move">Waiting for a board</p><p id="why"></p></div>
+    <div class="card"><h2>Chance to beat this level</h2><p id="odds">–</p><div id="oddsbar" hidden><span id="oddsfill"></span></div><p id="oddssay" class="hint" style="margin:8px 0 0"></p></div>
+    <div class="card" id="powercard"><h2>Power-ups</h2><p id="powersay" role="status"></p><ul id="powers" class="picks" hidden></ul>
+      <p id="ownsay" class="hint" style="margin:12px 0 8px"></p><div class="chips" id="owned"></div></div>
     <div class="card" id="otherbox" hidden><h2>Top moves</h2><ul id="others"></ul></div>
     <div class="card"><h2>What does this level ask for?</h2>
       <label class="opt" style="margin:0 0 10px"><input type="checkbox" id="auto"> <span>Set this for me</span></label>
@@ -274,7 +281,7 @@ const Engine = (() => {
       if (s.lock[i]) { s.lock[i] = s.lock[i] > LOCK_MARM ? s.lock[i] - 1 : 0; gain('locks', W.blocker, i); return stops; } // contents survive
       if (p === EMPTY) { hitJelly(i); return false; }
       if (p >= 64) { blockerHit(i, false); return stops; }
-      s.p[i] = EMPTY; hitJelly(i); gain('candies', W.candy + (ctx.opt.orderColors && ctx.opt.orderColors.includes(colorOf(p)) ? W.orderColor || 4 : 0), i);
+      s.p[i] = EMPTY; hitJelly(i); if (ctx.tally && p < 48) ctx.tally[p & 7]++; gain('candies', W.candy + (ctx.opt.orderColors && ctx.opt.orderColors.includes(colorOf(p)) ? W.orderColor || 4 : 0), i);
       if (isSpecial(p) || p === BIG) { ctx.info.fired = (ctx.info.fired || 0) + 1; w.fire(i, p); }
       return false;
     };
@@ -395,11 +402,27 @@ const Engine = (() => {
   // Every piece on a conveyor belt moves one square along, with whatever holds it. The jelly below stays.
   function carry(s) { const { belt: B, p: P, lock: L } = s, p = P.slice(), l = L.slice(); for (let i = 0; i < B.length; i++) if (B[i] >= 0) { P[B[i]] = p[i]; L[B[i]] = l[i]; } }
 
+  // ---- power-ups: used between moves, they cost none ----
+  // hammer: one square is hit once. switch: two neighbours change places, matching or not. brush: a plain candy gets stripes (b = SH or SV).
+  // ufo: three wrapped candies land at random and go off. party: every square is hit once (the game adds a few random blasts, left out here).
+  const POWERS = ['switch', 'ufo', 'hammer', 'party', 'brush']; // in the order of the game's own bar
+  function power(s, m, ctx) {
+    const { p: P, cols: C } = s, { a, b } = m;
+    if (m.use === 'switch') { const x = P[a]; P[a] = P[b]; P[b] = x; return false; }
+    if (m.use === 'brush') { P[a] = candy(colorOf(P[a]), b); return false; }
+    if (m.use === 'none') return false; const w = wave(s, ctx);
+    if (m.use === 'hammer') w.hit(a);
+    else if (m.use === 'party') for (let i = 0; i < P.length; i++) w.hit(i);
+    else if (m.use === 'ufo') { const at = []; for (let i = 0; i < P.length; i++) if (isCandy(P[i]) && P[i] < 8 && !s.lock[i]) at.push(i); for (let k = 0; k < 3 && at.length; k++) { const i = at.splice((ctx.rng() * at.length) | 0, 1)[0]; if (isCandy(P[i]) && !w.done[i]) P[i] = candy(colorOf(P[i]), WRAP); w.hit(i); } }
+    w.finish(); return true;
+  }
+
   // Plays a move on s in place. spawn() supplies candies falling in from the top.
   function play(s, m, opt, rng, spawn) {
-    const ctx = { score: 0, info: {}, opt, rng, made: [] }, P = s.p, { a, b } = m, hadChoc = P.some(p => p >= 64 && p < 255 && typeOf(p) === T.CHOC);
+    const ctx = { score: 0, info: {}, opt, rng, made: [], tally: opt.orderColors && opt.orderColors.length ? new Uint16Array(8) : null }, P = s.p, { a, b } = m, hadChoc = P.some(p => p >= 64 && p < 255 && typeOf(p) === T.CHOC);
     const x = P[a], y = P[b]; let first = true, w = null;
-    if (m.tap) { w = wave(s, ctx); ctx.info.combo = 'tap'; w.hit(a); w.finish(); }
+    if (m.use) { if (!power(s, m, ctx)) first = false; }
+    else if (m.tap) { w = wave(s, ctx); ctx.info.combo = 'tap'; w.hit(a); w.finish(); }
     else {
       const special = (isSpecial(x) && isSpecial(y)) || x === BOMB || y === BOMB;
       if (special) { w = wave(s, ctx); combo(s, w, a, b, ctx); w.finish(); } else { P[a] = y; P[b] = x; first = false; }
@@ -418,7 +441,7 @@ const Engine = (() => {
       if (step) ctx.info.cascades = step;
       settle(s, ctx, spawn);
     } return from + 40; };
-    const n0 = run(0);
+    const n0 = run(0); if (m.use) return ctx; // a power-up isn't a move: belts stand still and chocolate doesn't grow
     if (s.belt) { carry(s); settle(s, ctx, spawn); run(Math.max(1, n0)); } // the belts move once everything has come to rest, and that can make new matches
     if (hadChoc && !ctx.info.choc) { // untouched chocolate eats a neighbour
       const C = s.cols, opts = [];
@@ -471,8 +494,8 @@ const Engine = (() => {
 
   function options(s, user = {}) {
     const o = { ...DEFAULTS, ...user, weights: { ...DEFAULTS.weights, ...(user.weights || {}) } };
-    const seen = new Set(); for (const p of s.p) if (isCandy(p)) seen.add(p & 7);
-    o.palette = [...seen]; for (let c = 1; o.palette.length < Math.max(4, o.colors || 0) && c <= 6; c++) if (!seen.has(c)) { o.palette.push(c); seen.add(c); }
+    const seen = new Set(user.hues || []); for (const p of s.p) if (isCandy(p)) seen.add(p & 7);
+    o.palette = [...seen]; for (const c of [2, 5, 4, 6, 1, 3]) if (o.palette.length < Math.max(4, o.colors || 0) && !seen.has(c)) /* the usual four first */ { o.palette.push(c); seen.add(c); }
     return o;
   }
 
@@ -509,23 +532,83 @@ const Engine = (() => {
     return { moves, rounds, ms: Date.now() - t0, depth: D, last, finish: opt.finish };
   }
 
-  // Looks ahead to the end of the level: makes a move, then plays the moves that are left quickly and simply, many times over. How often does that finish the level?
+  // ---- to the end of the level ----
   function shuffle(s, rng) { const at = []; for (let i = 0; i < s.p.length; i++) if (isCandy(s.p[i]) && !s.lock[i]) at.push(i); for (let i = at.length - 1; i > 0; i--) { const j = (rng() * (i + 1)) | 0, t = s.p[at[i]]; s.p[at[i]] = s.p[at[j]]; s.p[at[j]] = t; } }
+  // The rest of the level as a game that can be played out: the board, what is still to be done, and how to tell. null when that isn't known.
+  // The game's counter can ask for more than is in sight: jelly under blockers, layers that weren't seen, dragons and swirls still to drop in. Those are put in.
+  function outlook(state, user) {
+    let s = clone(state); if (user.balls) s.balls = user.balls; const need = user.need || {}, colors = user.orderColors || [], known = g => need[g] !== null && need[g] !== undefined, turns = user.movesLeft || 0;
+    if (need.blocker && !s.only) s.only = counts(s, need.blocker);
+    const opt = options(state, user); opt.goals = (user.goals || []).filter(g => GOAL[g]); const G = opt.goals; let unseen = 0; const owed = { ingredient: 0, swirl: 0 };
+    if (!turns || (!G.length && !colors.length) || colors.some(c => !(need.colors && need.colors[c] >= 0))) return null;
+    if (G.includes('blocker') && !s.balls && s.p.some(p => p >= 64 && p < 255 && typeOf(p) === T.MACHINE)) { if (!known('blocker')) return null; s.balls = Math.max(1, need.blocker - supply(s, 'blocker')); unseen = 1; }
+    const aim = {};
+    for (const g of G) {
+      let have = supply(s, g); if (!known(g)) { aim[g] = have; continue; }
+      let more = need[g] - have; aim[g] = need[g]; if (more <= 0) continue;
+      if (g === 'ingredient' || g === 'swirl') { owed[g] = more; continue; }
+      if (more > 0.1 * need[g] + 1) unseen = 1;
+      if (g === 'jelly') { // most likely where it can't be seen, then as second layers
+        const spots = [...s.p.keys()].filter(i => s.p[i] !== HOLE), hid = spots.filter(i => (s.lock[i] || s.p[i] >= 64) && !s.jelly[i]), one = spots.filter(i => s.jelly[i] === 1), rest = spots.filter(i => !s.jelly[i] && !hid.includes(i));
+        for (const list of [hid, one, hid, rest, rest]) for (const i of list) if (more > 0 && s.jelly[i] < 2) { s.jelly[i]++; more--; }
+      } else if (g === 'blocker') for (let again = true; more > 0 && again;) { again = false; for (let i = 0; i < s.p.length && more > 0; i++) if (blocks(s, i) && [T.FROST, T.TOFFEE, T.GUM].includes(typeOf(s.p[i])) && layersOf(s.p[i]) < 5) { s.p[i]++; more--; again = true; } }
+      aim[g] = need[g] - Math.max(0, more);
+    }
+    const whole = G.reduce((n, g) => n + aim[g], 0) + colors.reduce((n, c) => n + need.colors[c], 0); if (!(whole > 0)) return null;
+    const have = {}; for (const g of G) have[g] = supply(s, g); const room = Math.max(1, have.ingredient || 0), dome = !!s.feed && s.feed.includes(3);
+    return { state: s, opt, turns, whole, unseen: !!unseen, start(rng) {
+      const b = clone(s), pal = opt.palette, got = { ingredient: 0, swirl: 0 }, col = new Float64Array(8); let due = 0, late = { ...owed };
+      const spawn = kind => {
+        if (due > 0 && rng() < 0.3) { due--; late.ingredient--; return T.INGR + 1; }
+        if (kind === 3 ? rng() < 0.35 /* 10 of 28 on level 356 */ : !dome && late.swirl > 0 && rng() < 0.08) { late.swirl--; return T.SWIRL + 1; }
+        return pal[(rng() * pal.length) | 0];
+      };
+      const w = { s: b, turn: 0, shuffles: 0,
+        play(m) { if (late.ingredient > 0) due = Math.max(0, Math.min(late.ingredient, room - supply(b, 'ingredient'))); const r = play(b, m, opt, rng, spawn); got.swirl += r.info.swirls || 0; got.ingredient += r.info.ingredients || 0; if (r.tally) for (let c = 1; c < 7; c++) col[c] += r.tally[c]; if (!m.use) w.turn++; return r; },
+        rest() { let n = 0; for (const g of G) n += Math.max(0, aim[g] - (g === 'ingredient' ? got.ingredient : g === 'swirl' && (dome || owed.swirl) ? got.swirl : have[g] - supply(b, g))); for (const c of colors) n += Math.max(0, need.colors[c] - col[c]); return n; },
+        quick() { const g = greedy(b, opt); if (g || w.shuffles++ > 3) return g && g.m; shuffle(b, rng); return w.quick(); },
+      }; return w;
+    } };
+  }
+  // Makes a move (or uses a power-up), then plays the moves that are left quickly and simply, many times over. How often does that finish the level?
+  // `ends` counts how many games stopped with 1, 2, 3… goal pieces to go (the last place holds all beyond).
+  const ENDS = 40;
   function forecast(state, user, moves) {
-    if (user.balls) state = { ...state, balls: user.balls };
-    if (user.need && user.need.blocker && !state.only) state = { ...state, only: counts(state, user.need.blocker) };
-    const opt = setup(state, user), turns = user.movesLeft || 0, out = moves.map(m => ({ m: { a: m.a, b: m.b, tap: !!m.tap }, n: 0, wins: 0, rest: 0 })), G = opt.goals; let whole = 1; if (!G.length || !turns || (user.orderColors || []).length) return null;
-    // What to clear of each goal. Swirls can keep dropping in, so those are counted as they go; more dragons or blockers than there are on the board can't be foreseen.
-    const have = G.map(g => supply(state, g)), more = !!state.feed && state.feed.includes(3), aim = G.map((g, k) => { const need = user.need && user.need[g]; return need === null || need === undefined ? have[k] : g === 'swirl' && more ? need : need > have[k] * 1.1 + 1 ? NaN : Math.min(need, have[k]); });
-    if (aim.some(Number.isNaN) || !aim.some(n => n > 0) || (!state.balls && G.includes('blocker') && state.p.some(p => p >= 64 && p < 255 && typeOf(p) === T.MACHINE)) /* a gumball counter that couldn't be read */) return null;
-    whole = aim.reduce((a, n) => a + n, 0); const t0 = Date.now(), seed = user.seed || 12345;
+    const L = outlook(state, user); if (!L) return null; const out = moves.map(m => ({ m: { a: m.a, b: m.b, tap: !!m.tap, ...(m.use && { use: m.use }) }, n: 0, wins: 0, rest: 0, ends: new Array(ENDS + 1).fill(0), unseen: L.unseen })), t0 = Date.now(), seed = user.seed || 12345;
     for (let k = 0; user.rounds ? k < user.rounds : Date.now() - t0 < (user.timeMs || 800); k++) for (const o of out) {
-      const rng = rngFrom(seed + k * 6151), spawn = dropper(rng, opt.palette), s = clone(state); let swirls = play(s, o.m, opt, rng, spawn).info.swirls || 0, end = false;
-      const rest = () => { let n = 0; G.forEach((g, i) => { n += Math.max(0, aim[i] - (g === 'swirl' && more ? swirls : have[i] - supply(s, g))); }); return n; }; end = !rest();
-      for (let t = 1; t < turns && !end; t++) { let g = greedy(s, opt); if (!g) { shuffle(s, rng); g = greedy(s, opt); if (!g) break; } swirls += play(s, g.m, opt, rng, spawn).info.swirls || 0; end = !rest(); }
-      o.n++; if (end) o.wins++; else o.rest += rest() / whole;
+      const w = L.start(rngFrom(seed + k * 6151)); w.play(o.m); let r = w.rest(); while (r && w.turn < L.turns) { const m = w.quick(); if (!m) break; w.play(m); r = w.rest(); }
+      o.n++; if (!r) o.wins++; else { o.rest += r / L.whole; o.ends[Math.min(ENDS, r)]++; }
     }
     return out;
+  }
+  // The most promising places for each power-up: what it breaks for certain, plus the best move after it.
+  function spots(state, user, kinds, keep = 4) {
+    const L = outlook(state, user); if (!L) return []; const { opt } = L, s0 = L.state, P = s0.p, C = s0.cols, out = []; opt.finish = opt.goals.length > 0 && !(user.orderColors || []).length;
+    for (const use of kinds) {
+      const list = [];
+      if (use === 'ufo' || use === 'party') { out.push({ use, a: -1, b: -1 }); continue; }
+      for (let i = 0; i < P.length; i++) {
+        if (use === 'hammer') { if (P[i] !== HOLE && P[i] !== EMPTY && P[i] !== UNKNOWN && (s0.lock[i] || !fixed(P[i]))) list.push({ use, a: i, b: i }); }
+        else if (use === 'brush') { if (isCandy(P[i]) && P[i] < 8 && !s0.lock[i]) list.push({ use, a: i, b: SH }, { use, a: i, b: SV }); }
+        else for (const j of [i % C < C - 1 ? i + 1 : -1, i + C]) if (j > 0 && j < P.length && P[i] !== P[j] && swappable(s0, i) && swappable(s0, j) && P[i] !== BOMB && P[j] !== BOMB && !(isSpecial(P[i]) && isSpecial(P[j]))) list.push({ use, a: i, b: j });
+      }
+      for (const m of list) { const s = clone(s0); m.v = play(s, m, opt, rngFrom(99), unknownSpawn).score; if (won(s, opt)) m.v += 2 * WIN; else { const g = greedy(s, opt); m.v += g ? 0.95 * g.v : potential(s, opt); } }
+      list.sort((x, y) => y.v - x.v); out.push(...list.slice(0, keep).map(({ use, a, b }) => ({ use, a, b })));
+    }
+    return out;
+  }
+
+  // Playouts are quick and simple; the page's own advice does better. LIFT turns the one's odds into the other's: hardly at all for the last move, more with many to go (fitted to 1713 whole games from 54 recorded boards).
+  const LIFT = turns => [0.065 + 0.0467 * Math.min(25, turns), 0.853], logit = p => Math.log(p / (1 - p)), expit = x => 1 / (1 + Math.exp(-x)), share = (w, n) => (w + 0.5) / (n + 1);
+  const chance = (h, turns = 10) => { const [a, b] = LIFT(turns); return expit(a + b * logit(share(h.wins, h.n))); };
+  // Is a power-up worth using now, or worth more later? `none`, `item`: playouts of the same futures without and with it. `top`: playouts of the advised move.
+  // Kept to the end, it wins the games that would stop just short: by no more than what it saves now.
+  function worth(none, item, top, turns = 10) {
+    const [A, B] = LIFT(turns);
+    const mean = o => o.ends.reduce((a, c, r) => a + c * r, 0) / o.n, saves = Math.max(0, mean(none) - mean(item)), late = none.ends.reduce((a, c, r) => a + (r && r <= saves ? c : 0), 0);
+    const base = A + B * logit(share(top.wins, top.n)), shift = o => expit(base + B * (logit(o) - logit(share(none.wins, none.n)))), without = expit(base), now = shift(share(item.wins, item.n)), keep = shift(share(none.wins + late, none.n));
+    const p = (item.wins + none.wins + 1) / (item.n + none.n + 2), sure = (item.wins / item.n - none.wins / none.n) / Math.sqrt(p * (1 - p) * (1 / item.n + 1 / none.n)); // how many standard errors ahead
+    return { without, now, keep, saves, use: sure > 2.5 && now - without >= 0.08 && now >= keep - 0.02 };
   }
 
   // Among moves the search can't tell apart, the one that finishes the level clearly more often in the look-ahead. Returns its place in the list.
@@ -567,7 +650,7 @@ const Engine = (() => {
   }
   const hasMatch = (s, opt = DEFAULTS) => findGroups(s, { ...opt, fishFromSquare: false }).length > 0;
 
-  return { EMPTY, UNKNOWN, BOMB, HOLE, T, PLAIN, SH, SV, WRAP, FISH, PRIMED, LOCK_NONE, LOCK_LICORICE, LOCK_MARM, DEFAULTS, candy, colorOf, specOf, isCandy, isSpecial, isBlocker, typeOf, layersOf, makeState, clone, parse, show, findGroups, legalMoves, play, solve, forecast, better, left, supply, counts, carry, merge, refine, keyOf, greedy, settle, sureValue, potential, options, explain, followUp, pieceName, sealed, hasMatch, rngFrom, remaining };
+  return { EMPTY, UNKNOWN, BOMB, HOLE, T, PLAIN, SH, SV, WRAP, FISH, PRIMED, LOCK_NONE, LOCK_LICORICE, LOCK_MARM, DEFAULTS, candy, colorOf, specOf, isCandy, isSpecial, isBlocker, typeOf, layersOf, makeState, clone, parse, show, findGroups, legalMoves, play, solve, forecast, outlook, spots, worth, chance, POWERS, better, left, supply, counts, carry, merge, refine, keyOf, greedy, settle, sureValue, potential, options, explain, followUp, pieceName, sealed, hasMatch, rngFrom, remaining };
 })();
 if (typeof module !== 'undefined') module.exports = Engine;
 </script>
@@ -1048,7 +1131,9 @@ const Header = (() => {
   // Which setting a goal's picture stands for. `known` holds pictures the player has named before.
   function goalOf(v, known = []) {
     let near = null, d = 18; for (const k of known) { const q = differ(v, k.v); if (q < d) { d = q; near = k; } } if (near) return { goal: near.goal, color: near.color || 0, named: true };
-    const q = V.look(v), k = q.kind; if (q.sure[0] < 0.6 || k === 'hole') return { goal: null, color: 0 };
+    const q = V.look(v), k = q.kind;
+    if (k === 'jelly' || k === 'hole') { const [r, g, b] = [0, 1, 2].map(c => { let t = 0; for (let i = c; i < v.length; i += 3) t += v[i]; return t / (v.length / 3); }); if (b > 194 && b - r > 65 && g - r > 6 && g - r < 30) return { goal: 'jelly', color: 0, balls: false }; } // see-through, so it is easily taken for an empty square; its pale blue is its own
+    if (q.sure[0] < 0.6 || k === 'hole') return { goal: null, color: 0 };
     if (k === 'candy') return { goal: null, color: q.sure[1] > 0.6 && (q.p < 8 || q.sure[2] < 0.8) ? q.p & 7 : 0 }; // plain candies are a colour to collect; specials have no setting
     return { goal: { swirl: 'swirl', chocolate: 'choc', ingredient: 'ingredient', jelly: 'jelly' }[k] || (k === 'bomb' ? null : 'blocker'), color: 0, balls: k === 'bubbles' };
   }
@@ -1068,7 +1153,26 @@ const Header = (() => {
     const tidy = runs.every((r, k) => Math.abs((r[0] + r[1]) / 2 - mid - off[k] * U) < 0.22 * U && r[1] - r[0] < 1.12 * U); // icons sit at fixed places: when one is hidden by something flying past, the rest don't line up
     return { im, panel: p, tidy, moves: number(moveDigits(im, p)), goals: runs.map((r, k) => ({ cx: mid + off[k] * U, box: [Math.max(0, Math.round((r[0] + r[1]) / 2 - 0.5 * U)), p.t + Math.round(0.08 * U), U], v: icon(im, p, mid + off[k] * U, 0.92), count: number(countDigits(im, r[0] - 2, r[1] + 3, p)) ?? number(countDigits(im, r[0] - 2, r[1] + 3, p, soft)) ?? (ticked(im, r[0], r[1], p) ? 0 : null) })), up: up - p.t / U + 0.35 };
   }
-  return { U, DW, DH, blobs, split, navy, lift, findPanel, moveDigits, countDigits, icons, icon, shape, digit, load, goalOf, differ, likeness, read };
+  // The bar of power-ups at the bottom of the phone: five round blue buttons in fixed places, always in the same order. A pale badge shows how many the player has; a green plus means none.
+  const SLOTS = [-2.19, -0.76, 0.66, 2.09, 3.52], POWER = ['switch', 'ufo', 'hammer', 'party', 'brush'];
+  function bar(img, g) { // -> [{use, count}] with count 0 for none and null when there are some but the number can't be read; null when the bar isn't in sight
+    const cx = g.x + g.cols * g.pw / 2, top = g.y + g.rows * g.ph, tall = Math.min(9, (img.height - top) / g.pw); if (tall < 1.4) return null;
+    const im = lift(img, g.pw, cx - 4.8 * g.pw, top, 9.6, tall), px = (x, y) => { const i = (Math.min(im.h - 1, Math.max(0, Math.round(y))) * im.w + Math.min(im.w - 1, Math.max(0, Math.round(x)))) * 3; return [im.d[i], im.d[i + 1], im.d[i + 2]]; };
+    const blue = q => q[2] > 150 && q[0] < 120 && q[1] > 105 && q[2] - q[0] > 85 && q[1] - q[0] > 45, rim = []; for (let k = 0; k < 12; k++) { const t = (95 + k * 20) * Math.PI / 180; rim.push([Math.cos(t), Math.sin(t)]); } // the badge covers the lower right
+    let best = null;
+    for (let y = 0.6 * U; y < im.h - 0.45 * U; y += 2) for (let dx = -0.3 * U; dx <= 0.3 * U; dx += 3) {
+      let all = 0, low = 1; for (const o of SLOTS) { const x = (4.8 + o) * U + dx; let n = 0; for (const [a, b] of rim) if (blue(px(x + a * 0.52 * U, y + b * 0.52 * U)) && !blue(px(x + a * 0.76 * U, y + b * 0.76 * U))) n++; const q = n / rim.length; all += q; if (q < low) low = q; if (low < 0.5) break; }
+      if (low >= 0.5 && (!best || all > best.all)) best = { all, x: dx, y };
+    }
+    if (!best || best.all < 3.4) return null;
+    return SLOTS.map((o, k) => {
+      const x = (4.8 + o) * U + best.x + 0.49 * U, y = best.y + 0.43 * U; let green = 0, pale = 0, n = 0; for (let a = -9; a <= 9; a += 2) for (let b = -9; b <= 9; b += 2) if (a * a + b * b < 90) { const [r, h, l] = px(x + a, y + b); n++; if (h > r + 50 && h > l + 30) green++; else if (r > 205 && h > 195 && l > 165) pale++; }
+      if (green > 0.35 * n) return { use: POWER[k], count: 0 }; if (pale < 0.25 * n) return { use: POWER[k], count: undefined };
+      const ds = blobs(im, x - 0.24 * U, y - 0.2 * U, x + 0.24 * U, y + 0.2 * U, (r, h, l) => r < 175 && h < 130 && l < 120).filter(b => !b.cut && b.h > 0.14 * U && b.h < 0.36 * U && b.n > 8);
+      return { use: POWER[k], count: ds.length ? number(ds) : null };
+    });
+  }
+  return { U, DW, DH, blobs, split, navy, lift, findPanel, moveDigits, countDigits, icons, icon, shape, digit, load, goalOf, differ, likeness, read, bar };
 })();
 if (typeof module !== 'undefined') module.exports = Header;
 </script>
@@ -1173,13 +1277,14 @@ const Recorder = (() => {
   }
   function ahead(res) { if (on && turn && turn.advice) for (const m of res.moves) if (m.ahead) { const q = turn.advice.moves.find(q => q.a === m.a && q.b === m.b && !!q.tap === !!m.tap); if (q) q.ahead = [m.ahead.wins, m.ahead.n]; } }
   function advice(res, more) { if (!on || !turn || (turn.advice && !more)) return; const was = turn.advice; turn.advice = { t: was ? was.t : now(), ...(was && { first: was.first || [was.moves[0] && was.moves[0].a, was.moves[0] && was.moves[0].b] }), ms: res.ms, rounds: res.rounds, depth: res.depth, moves: res.moves.map(m => ({ a: m.a, b: m.b, ...(m.tap && { tap: 1 }), value: +m.value.toFixed(2), se: +m.se.toFixed(2), sims: m.sims, wins: +m.wins.toFixed(3), gone: +m.gone.toFixed(1) })) }; }
+  const odds = o => { if (on && turn) turn.odds = o; }, power = items => { if (on && turn) turn.power = items.map(o => ({ ...o.m, n: o.n, without: +o.without.toFixed(3), now: +o.now.toFixed(3), keep: +o.keep.toFixed(3), when: o.use ? 'now' : 'keep' })); };
   // The first moments after a board starts to change show which candies were swapped.
   function glimpse(crop, g, p) { if (on && turn && glimpses > 0) { glimpses--; event('move', { p: [...p], picture: shot(crop, g.x, g.y, g.cols * g.pw, g.rows * g.ph, g.cols * 30, 0.6) }); } }
   function phone(why, from, r) { if (on) event('phone', { why, picture: shot(from, r.x, r.y, r.w, r.h, 330, 0.6) }); }
   const says = text => { if (on && text !== last) { last = text; event('says', { text }); } };
   function tick() { if (!on) return; const n = performance.now(); if (beat && n - beat > 1500) event('stall', { ms: Math.round(n - beat) }); beat = n; } // the page itself stopped for a while
   const strip = c => shot(c, 0, 0, c.width, c.height, 420, 0.8); // the goals and moves
-  return { start, stop, strip, board, advice, ahead, glimpse, phone, says, event, tick, discard: () => { d = null; on = false; turn = null; }, get on() { return on; }, get data() { return d; }, get bytes() { return size; } };
+  return { start, stop, strip, board, advice, ahead, odds, power, glimpse, phone, says, event, tick, discard: () => { d = null; on = false; turn = null; }, get on() { return on; }, get data() { return d; }, get bytes() { return size; } };
 })();
 </script>
 <script>(() => {
@@ -1188,8 +1293,8 @@ const Recorder = (() => {
   try { for (const k of Object.keys(localStorage)) if (k.startsWith('candyopt.')) localStorage.removeItem(k); } catch { /* storage is blocked, so there is nothing to clear */ }
   const video = $('video'), view = $('view'), full = document.createElement('canvas'), crop = document.createElement('canvas');
   const HEX = ['', '#e8262a', '#ff8a1c', '#ffd21a', '#2fb52f', '#2f7cf6', '#b13cf0'], NAMES = ['', 'red', 'orange', 'yellow', 'green', 'blue', 'purple'];
-  const APP = 16;
-  const S = { source: null, image: null, grid: null, manual: false, cells: null, state: null, key: '', seen: 0, solved: '', result: null, pick: 0, marks: {}, busy: false, job: 0, lost: 0, odd: 0, lastFind: 0, first: 0, was: null, moved: 0, show: false, drag: null, box: null, held: null, trouble: null, sum: 0, still: 0, asked: 0, prev: null, links: {}, calm: 0, fishYes: 0, fishNo: 0, movesLeft: null, lessons: [] };
+  const APP = 17;
+  const S = { source: null, image: null, grid: null, manual: false, cells: null, state: null, key: '', seen: 0, solved: '', result: null, pick: 0, marks: {}, busy: false, job: 0, lost: 0, odd: 0, lastFind: 0, first: 0, was: null, moved: 0, show: false, drag: null, box: null, held: null, trouble: null, sum: 0, still: 0, asked: 0, prev: null, odds: null, bag: null, own: {}, power: null, powerPick: null, only: 0, lastNeed: {}, links: {}, calm: 0, fishYes: 0, fishNo: 0, movesLeft: null, lessons: [] };
 
   let F = null; // the square being corrected
   const stale = () => { S.solved = ''; S.job++; S.held = null; }; // forget the current advice and cancel any answer still on its way
@@ -1200,10 +1305,10 @@ const Recorder = (() => {
   function startSolver() { // also restarts them, should one ever fail or hang: otherwise the page would say "Thinking…" for good
     for (const w of team) w.terminate(); S.busy = false; S.solved = ''; found = [];
     seen = []; team = Array.from({ length: TEAM }, () => {
-      const w = blob($('engine-src').textContent + ';onmessage=e=>{const{id,state,opt,ahead,more}=e.data;postMessage(ahead?{id,ahead:Engine.forecast(state,opt,ahead)}:{id,more,res:Engine.solve(state,opt)})}');
+      const w = blob($('engine-src').textContent + ';onmessage=e=>{const{id,state,opt,ahead,more,spots,power}=e.data;postMessage(spots?{id,spots:Engine.spots(state,opt,spots)}:power?{id,power:Engine.forecast(state,opt,power)}:ahead?{id,ahead:Engine.forecast(state,opt,ahead)}:{id,more,res:Engine.solve(state,opt)})}');
       w.onerror = e => { e.preventDefault(); setTimeout(startSolver, 500); };
       w.onmessage = e => {
-        if ('ahead' in e.data) return sawAhead(e.data); if (e.data.more) return sawMore(e.data);
+        if ('ahead' in e.data) return sawAhead(e.data); if ('spots' in e.data) return sawSpots(e.data); if ('power' in e.data) return sawPower(e.data); if (e.data.more) return sawMore(e.data);
         found.push(e.data); if (found.length < TEAM) return; const all = found; found = []; S.busy = false; if (all[0].id !== S.job) { S.solved = ''; return solveIfNeeded(); } // something changed while they were thinking: ask again
         S.result = E.merge(all.map(q => q.res)); S.pick = 0; Rec.advice(S.result); render(); seen = []; think(1);
       };
@@ -1223,14 +1328,75 @@ const Recorder = (() => {
   // Once the best moves are known, play the rest of the level out from each of them, in short turns so that a new board never has to wait.
   let seen = [];
   function lookAhead(turn) {
-    const R = S.result, opt = S.asking; if (!R || !opt || !opt.movesLeft || S.busy || turn > 4 || !R.moves.length) return;
+    const R = S.result, opt = S.asking; if (!R || !opt || !opt.movesLeft || S.busy || !R.moves.length) return; if (turn === 2 && !S.power && owned().length) return startPowers(); if (turn > 4) return;
     const top = R.moves.filter((m, i) => i < 4 && (!i || m.alive)); team.forEach((w, k) => w.postMessage({ id: S.job, state: S.board, ahead: top.map(m => ({ a: m.a, b: m.b, tap: m.tap })), opt: { ...opt, timeMs: 400, seed: 777 + k * 1000003 + turn * 10007 } })); S.turn = turn;
   }
   function sawAhead(d) {
     if (d.id !== S.job || !S.result || S.busy) return; seen.push(d.ahead); if (seen.length < TEAM) return; const all = seen; seen = []; if (all.some(a => !a)) return;
     for (const a of all) for (const o of a) { const m = S.result.moves.find(m => m.a === o.m.a && m.b === o.m.b && !!m.tap === o.m.tap); if (m) { const h = m.ahead || (m.ahead = { n: 0, wins: 0, rest: 0 }); h.n += o.n; h.wins += o.wins; h.rest += o.rest; } }
     if (S.turn === 1 && !S.pick) { const k = E.better(S.result.moves); if (k) S.result.moves.unshift(...S.result.moves.splice(k, 1)); } // once, a second in, so the advice doesn't keep changing
-    Rec.ahead(S.result); render(); lookAhead(S.turn + 1);
+    const h = S.result.moves[0].ahead; if (h && h.n >= 60) setOdds(E.chance(h, S.movesLeft), h, all[0][0].unseen);
+    judge(); Rec.ahead(S.result); render(); lookAhead(S.turn + 1);
+  }
+  // ---- the chance to beat the level ----
+  // S.odds: p now, `was` before the last move, `fresh` false while a new board is being worked out
+  function setOdds(p, h, rough) { const o = S.odds || (S.odds = { was: null, path: [] }); o.p = p; o.n = h.n; o.rough = rough; o.fresh = true; const last = o.path.at(-1), m = S.movesLeft; if (last && last[0] === m) last[1] = p; else o.path.push([m, p]); Rec.odds({ p: +p.toFixed(3), wins: h.wins, n: h.n }); }
+  const pct = p => (p < 0.01 ? 'under 1%' : p > 0.99 ? 'over 99%' : Math.round(100 * p) + '%');
+  // ---- power-ups: where each one the player has would help most, and whether now is the time ----
+  const POWER = { hammer: 'Lollipop Hammer', switch: 'Free Switch', brush: 'Striped Brush', ufo: 'UFO', party: 'Party Popper' };
+  const THRIFT = ['hammer', 'switch', 'brush', 'ufo', 'party'];
+  const count = k => (S.own[k] !== undefined ? (S.own[k] ? 1 : 0) : S.bag && S.bag[k] !== undefined ? S.bag[k] ?? 1 : 0), owned = () => Object.keys(POWER).filter(k => count(k) > 0); // S.own: what the player said; S.bag: read from the bar (null = some, but the number wasn't clear)
+  const place = i => `row ${(i / S.state.cols | 0) + 1}, column ${i % S.state.cols + 1}`;
+  const where = m => (m.use === 'hammer' ? `hit ${place(m.a)}` : m.use === 'switch' ? `swap ${place(m.a)} with the one ${m.b - m.a === 1 ? 'to its right' : 'below it'}` : m.use === 'brush' ? `paint ${place(m.a)}, swiping ${m.b === E.SH ? 'sideways' : 'up or down'}` : 'it works on the whole board');
+  const NONE = { use: 'none', a: 0, b: 0 }, same = (x, y) => x.use === y.use && x.a === y.a && x.b === y.b;
+  function startPowers() { const opt = S.asking; S.power = { round: 0, list: null, out: [] }; team[0].postMessage({ id: S.job, spots: owned(), state: S.board, opt }); }
+  function askPower() { const P = S.power; team.forEach((w, k) => w.postMessage({ id: S.job, power: [NONE, ...P.list], state: S.board, opt: { ...S.asking, timeMs: 400, seed: 9001 + k * 1000003 + P.round * 10037 } })); }
+  function sawSpots(d) { if (d.id !== S.job || !S.result || S.busy || !S.power) return; if (!d.spots.length) return lookAhead(2); S.power.list = d.spots; seen = []; askPower(); }
+  function sawPower(d) {
+    const P = S.power; if (d.id !== S.job || !S.result || S.busy || !P) return; seen.push(d.power); if (seen.length < TEAM) return; const all = seen; seen = []; if (all.some(a => !a)) return lookAhead(2);
+    const sum = all[0].map((o, i) => all.reduce((t, a) => ({ m: o.m, n: t.n + a[i].n, wins: t.wins + a[i].wins, rest: t.rest + a[i].rest, ends: t.ends.map((v, j) => v + a[i].ends[j]) }), { n: 0, wins: 0, rest: 0, ends: o.ends.map(() => 0) }));
+    const add = (t, o) => { const e = t.find(q => same(q.m, o.m)); if (!e) t.push(o); else { e.n += o.n; e.wins += o.wins; e.rest += o.rest; e.ends = e.ends.map((v, j) => v + o.ends[j]); } }; for (const o of sum) add(P.heat || (P.heat = []), o);
+    if (P.list.length > new Set(P.list.map(m => m.use)).size) { // the first rounds only choose the place; what is shown is measured afresh, so a lucky place doesn't look better than it is
+      const score = o => (o.wins - 0.2 * o.rest) / o.n, keep = P.round || sum[0].n > 60 ? 1 : 2, by = {}; for (const m of P.list) (by[m.use] = by[m.use] || []).push(P.heat.find(q => same(q.m, m))); P.list = Object.values(by).flatMap(l => l.sort((x, y) => score(y) - score(x)).slice(0, keep).map(o => o.m));
+    } else {
+      for (const o of sum) add(P.out, o); judge();
+    }
+    render(); if (++P.round < 9) askPower(); else lookAhead(2);
+  }
+  function judge() { // measured against the same number the page shows as the chance to win
+    const P = S.power, none = P && P.out.find(o => o.m.use === 'none'); if (!none || none.n < 100) return;
+    P.items = P.out.filter(o => o !== none).map(o => ({ m: o.m, n: o.n, ...E.worth(none, o, S.result.moves[0].ahead || none, S.movesLeft) })).sort((x, y) => y.use - x.use || y.now - x.now); const near = P.items.filter(o => o.use && P.items[0].use && o.now > P.items[0].now - 0.05).sort((x, y) => count(y.m.use) - count(x.m.use) || THRIFT.indexOf(x.m.use) - THRIFT.indexOf(y.m.use))[0]; // nearly as good: spend the one there is more of, or else the lesser one
+    if (near) P.items.unshift(...P.items.splice(P.items.indexOf(near), 1)); Rec.power(P.items);
+  }
+  // Reads the bar at the bottom of the phone. The same reading twice in a row counts.
+  const foot = document.createElement('canvas');
+  function lookDown() {
+    const g = S.grid, now = performance.now(); if (!g || S.box || S.whole || S.lost > 0 || (S.source === 'live' && now - (S.footAt || 0) < 1200)) return; S.footAt = now;
+    const x0 = Math.floor(g.x + g.cols * g.pw / 2 - 4.9 * g.pw), y0 = Math.floor(g.y + g.rows * g.ph), w = Math.ceil(9.8 * g.pw), h = Math.ceil(Math.min(size()[1] - y0, 9 * g.pw)); if (h < g.pw) return;
+    if (foot.width !== w || foot.height !== h) { foot.width = w; foot.height = h; } const x = foot.getContext('2d', { willReadFrequently: true }); x.fillStyle = '#000'; x.fillRect(0, 0, w, h); x.drawImage(src(), x0, y0, w, h, 0, 0, w, h);
+    const q = H.bar(x.getImageData(0, 0, w, h), { ...g, x: g.x - x0, y: 0 - g.rows * g.ph }); if (!q || q.some(o => o.count === undefined)) return; const key = q.map(o => (o.count === 0 ? 0 : 1)).join(''); // which ones there are matters, not how many
+    if (key !== S.bagKey && S.source === 'live') { S.bagKey = key; return; } const old = S.bag, bag = Object.fromEntries(q.map(o => [o.use, o.count === null && old && old[o.use] ? old[o.use] : o.count])); S.bagKey = key;
+    const other = !old || Object.keys(bag).some(k => !old[k] !== !bag[k] && bag[k] !== old[k]); for (const k in bag) if (old && (old[k] === 0) !== (bag[k] === 0)) delete S.own[k]; S.bag = bag;
+    if (other) { Rec.event('bag', { bag }); newBag(); } else if (JSON.stringify(old) !== JSON.stringify(bag)) powerUI();
+  }
+  function newBag() { S.power = null; S.powerPick = null; powerUI(); if (S.result && S.result.moves.length && !S.busy && S.solved === S.key) { S.job++; seen = []; lookAhead(Math.min(2, S.turn)); } }
+  function powerUI() {
+    const P = S.power, items = P && P.items, mine = owned(), box = $('powers'), best = items && items[0], say = $('powersay');
+    $('owned').replaceChildren(...Object.keys(POWER).map(k => { const b = document.createElement('button'), n = count(k); b.type = 'button'; b.textContent = POWER[k] + (n > 1 ? ' ×' + n : ''); b.setAttribute('aria-pressed', n > 0); b.onclick = () => { const at = [...$('owned').children].indexOf(b); S.own[k] = !(n > 0); newBag(); $('owned').children[at].focus(); }; return b; }));
+    $('ownsay').textContent = S.bag ? 'Read from the bar at the bottom of your game. Press one to change it.' : 'They are in the bar at the bottom of your game. If I can’t see it, press the ones you have.';
+    say.textContent = !mine.length ? (S.bag ? 'You have none right now.' : 'I haven’t found them yet.') : !S.movesLeft ? 'I need the moves left to judge these.' : !items ? (!S.result || !S.result.moves.length ? 'Waiting for a board.' : S.blind ? S.blind + ' judge these.' : 'Trying them out…') : best.use ? `Use now: ${POWER[best.m.use]}, ${where(best.m)}. Your chance goes from ${pct(best.without)} to ${pct(best.now)}.` : best.without > 0.9 ? 'Save them. You’re likely to win without.' : 'Save them for now.'; $('powercard').classList.toggle('go', !!(best && best.use));
+    box.hidden = !items || !mine.length; if (!items) return;
+    const at = [...box.querySelectorAll('button')].indexOf(document.activeElement);
+    box.replaceChildren(...items.map(o => { const li = document.createElement('li'), b = document.createElement('button'), t = document.createElement('small'), w = where(o.m); b.type = 'button'; b.append(`${POWER[o.m.use]}: ${pct(o.now)}`); t.textContent = w[0].toUpperCase() + w.slice(1) + '. ' + (o.use ? (o === items[0] ? 'Use this one now.' : 'Would help now too, but use one at a time.') : o.now - o.without < 0.03 ? 'Hardly helps on this board.' : o.keep > o.now + 0.02 ? `Better kept for the last moves (about ${pct(o.keep)}).` : 'Helps a little. Better saved for a tighter spot.'); b.append(t); const on = shownPower() === o; b.setAttribute('aria-pressed', on); b.onclick = () => { S.powerPick = S.powerPick && same(S.powerPick, o.m) ? null : o.m; render(); }; li.append(b); return li; }));
+    if (at >= 0 && box.querySelectorAll('button')[at]) box.querySelectorAll('button')[at].focus();
+  }
+  // The power-up drawn on the board: the one the player pressed, else the one to use now.
+  function shownPower() { const it = S.power && S.power.items; if (!it || !S.result) return null; return (S.powerPick && it.find(o => same(o.m, S.powerPick))) || (it[0] && it[0].use ? it[0] : null); }
+  function oddsUI() {
+    const o = S.odds, live = o && S.source, box = $('odds'); $('oddsbar').hidden = !live; box.classList.toggle('old', !!(live && !o.fresh));
+    if (!live) { box.textContent = '–'; $('oddssay').textContent = !S.source ? 'Shows up once a level is open.' : S.blind ? S.blind + ' work this out.' : 'Working it out…'; return; }
+    box.textContent = pct(o.p); $('oddsfill').style.width = Math.max(1.5, 100 * o.p) + '%'; const d = o.was === null ? 0 : Math.round(100 * o.p) - Math.round(100 * o.was);
+    $('oddssay').textContent = !o.fresh ? 'Updating…' : (o.was === null ? '' : d > 1 ? `Up ${d} points since your last move. ` : d < -1 ? `Down ${-d} points since your last move. ` : 'About the same as before your last move. ') + (o.rough ? 'Rough: the game counts more than I can see on the board.' : 'If you follow the advice, without power-ups.');
   }
   startSolver();
   const clock = blob('setInterval(()=>postMessage(0),200)');
@@ -1240,12 +1406,20 @@ const Recorder = (() => {
   const prefs = { goals: [], colors: [], fish: true, tap: false, deep: false, auto: true };
   const GOALS = [['jelly', 'Jelly'], ['blocker', 'Frosting & blockers'], ['swirl', 'Licorice'], ['choc', 'Chocolate'], ['ingredient', 'Dragons & ingredients'], ['candy', 'Score']];
   // What the game still asks for. Jelly shards flying past the counter can garble it: it never asks for less jelly than is in plain sight.
-  function wanted() { const n = S.head && S.head.need; if (!n) return null; if (n.jelly && S.cells && S.cells.reduce((a, c) => a + (c.p !== E.HOLE && V.rimVisible(c) ? c.jelly : 0), 0) > n.jelly + 4) return { ...n, jelly: null }; return n; }
+  function wanted() {
+    const n = S.head && S.head.need; if (!n) return null; const out = { ...n };
+    if (n.jelly && S.cells && S.cells.reduce((a, c) => a + (c.p !== E.HOLE && V.rimVisible(c) ? c.jelly : 0), 0) > n.jelly + 4) out.jelly = null;
+    for (const k in out) if (k !== 'colors') { if (out[k] !== null) S.lastNeed[k] = out[k]; else if (S.lastNeed[k] !== undefined && S.state && E.left(S.state, [k]) > S.lastNeed[k]) out[k] = S.lastNeed[k]; } // a count hidden for a moment is never more than it was
+    if (n.colors) { const seen0 = S.lastNeed.colors || (S.lastNeed.colors = {}); out.colors = {}; for (const c in n.colors) { if (n.colors[c] !== null) seen0[c] = n.colors[c]; out.colors[c] = n.colors[c] ?? seen0[c] ?? null; } }
+    return out;
+  }
+  // The colors of this level: every one seen since it began. A first board laid out by hand in two or three colors says nothing about what will fall, so then five are assumed.
+  function hues() { const h = S.hues || (S.hues = { all: new Set(), loose: new Set() }); S.state.p.forEach((p, i) => { if (p < 56 && (p & 7) > 0 && (p & 7) < 7) { h.all.add(p & 7); if (!S.state.lock[i] && p < 8) h.loose.add(p & 7); } }); return { hues: [...h.all], colors: h.loose.size < 4 ? 5 : 0 }; }
   function solveOptions() {
     const w = { ...E.DEFAULTS.weights }, g = prefs.goals.filter(k => k !== 'candy');
     if (prefs.goals.length || prefs.colors.length) for (const k of ['jelly', 'blocker', 'swirl', 'choc', 'ingredient']) w[k] *= g.includes(k) ? 1.8 : 0.45;
     if (prefs.goals.includes('candy')) w.candy = 1.6;
-    return { fishFromSquare: prefs.fish, tapSpecials: prefs.tap, orderColors: prefs.colors, goals: g, need: wanted(), balls: (S.head && S.head.balls) || 0, movesLeft: S.movesLeft || 0, weights: { ...w, orderColor: 4 }, timeMs: SLICE, total: prefs.deep ? 2000 : 800, depth: TEAM * (prefs.deep ? 2000 : 800) >= 1000 ? 3 : 2 /* with enough time to think, three moves did a little better than two in simulated endings; with little time, two did */ };
+    return { fishFromSquare: prefs.fish, tapSpecials: prefs.tap, orderColors: prefs.colors, ...hues(), goals: g, need: wanted(), balls: (S.head && S.head.balls) || 0, movesLeft: S.movesLeft || 0, weights: { ...w, orderColor: 4 }, timeMs: SLICE, total: prefs.deep ? 2000 : 800, depth: TEAM * (prefs.deep ? 2000 : 800) >= 1000 ? 3 : 2 /* with enough time to think, three moves did a little better than two in simulated endings; with little time, two did */ };
   }
   function applyPrefs() { Rec.event('settings', { by: 'player', ...structuredClone(prefs) }); stale(); if (S.source === 'image') analyse(); }
   function chips(box, items, isOn, onClick) {
@@ -1283,7 +1457,7 @@ const Recorder = (() => {
     if (h.same < 1 && S.source === 'live') return false;
     h.goals = goals; h.live = now; let changed = false;
     if (q.moves !== null && q.moves !== h.moves) { const n = h.moves; h.moves = q.moves; if (S.movesLeft !== q.moves) { setMoves(q.moves); if (n === null || q.moves <= 3) changed = true; } } // the count only steers the last few moves
-    if (h.steady || S.source !== 'live') { const need = {}; for (const k of goals) if (k.goal) need[k.goal] = need[k.goal] === null || k.count === null ? null : (need[k.goal] || 0) + k.count; h.need = need; if (need.jelly && S.seen > 1 && S.state) { const u = V.countedJelly([...S.state.jelly], S.cells.map(c => c.p !== E.HOLE && !V.rimVisible(c)), need.jelly, S.under); if (u !== null) { S.under = u; S.counted = true; } /* the game's own count beats the guess from what is in sight */ }; h.balls = goals.reduce((n, k) => n + (k.balls ? k.count ?? h.balls ?? 0 : 0), 0); }
+    if (h.steady || S.source !== 'live') { const need = {}; for (const k of goals) if (k.goal) need[k.goal] = need[k.goal] === null || k.count === null ? null : (need[k.goal] || 0) + k.count; else if (k.color) { const c = need.colors || (need.colors = {}); c[k.color] = c[k.color] === null || k.count === null ? null : (c[k.color] || 0) + k.count; } h.need = need; if (need.jelly && S.seen > 1 && S.state) { const u = V.countedJelly([...S.state.jelly], S.cells.map(c => c.p !== E.HOLE && !V.rimVisible(c)), need.jelly, S.under); if (u !== null) { S.under = u; S.counted = true; } /* the game's own count beats the guess from what is in sight */ }; h.balls = goals.reduce((n, k) => n + (k.balls ? k.count ?? h.balls ?? 0 : 0), 0); }
     if (set !== h.applied && (h.same > 1 || S.source !== 'live')) { h.applied = set; prefs.goals = [...new Set(goals.map(k => k.goal).filter(Boolean))]; prefs.colors = [...new Set(goals.map(k => k.color).filter(Boolean))]; goalUI(); changed = true; }
     headUI(q); return changed;
   }
@@ -1326,8 +1500,8 @@ const Recorder = (() => {
     else if (S.trouble) trouble(null);
     const frozen = now - S.still > 20000; if (frozen !== S.frozen) { S.frozen = frozen; render(); } // the advice stays: the player may just be thinking
   }
-  function stop() { if (video.srcObject) for (const t of video.srcObject.getTracks()) t.stop(); video.srcObject = null; if (S.source === 'live') { S.source = null; S.result = null; S.head = null; headUI(); $('stop').hidden = $('again').hidden = true; $('share').hidden = false; render(); } }
-  function begin(kind) { Object.assign(S, { trouble: null, frozen: false, muted: 0, sum: 0, still: performance.now(), lostAt: 0, source: kind, whole: false, grid: null, manual: false, cells: null, state: null, key: '', seen: 0, solved: '', result: null, marks: {}, lost: 0, odd: 0, lastFind: 0, first: 0, was: null, moved: 0, box: null, phone: null, shots: 0, lastShot: 0 }); S.away = true; S.head = null; stale(); headUI(); $('welcome').hidden = true; view.hidden = false; $('tools').hidden = false; $('stop').hidden = $('again').hidden = kind !== 'live'; $('share').hidden = kind === 'live'; $('pop').hidden = !('documentPictureInPicture' in window); }
+  function stop() { if (video.srcObject) for (const t of video.srcObject.getTracks()) t.stop(); video.srcObject = null; if (S.source === 'live') { S.source = null; S.result = null; S.head = null; S.odds = S.power = null; headUI(); $('stop').hidden = $('again').hidden = true; $('share').hidden = false; render(); } }
+  function begin(kind) { Object.assign(S, { trouble: null, frozen: false, muted: 0, sum: 0, still: performance.now(), lostAt: 0, source: kind, whole: false, grid: null, manual: false, cells: null, state: null, key: '', seen: 0, solved: '', result: null, marks: {}, lost: 0, odd: 0, lastFind: 0, first: 0, was: null, moved: 0, box: null, phone: null, shots: 0, lastShot: 0 }); S.away = true; S.head = null; S.odds = S.power = S.powerPick = S.bag = null; S.bagKey = ''; S.own = {}; S.lastNeed = {}; S.only = 0; S.hues = null; stale(); headUI(); $('welcome').hidden = true; view.hidden = false; $('tools').hidden = false; $('stop').hidden = $('again').hidden = kind !== 'live'; $('share').hidden = kind === 'live'; $('pop').hidden = !('documentPictureInPicture' in window); }
   async function openImage(file) { if (!file) return; let bmp; try { bmp = await createImageBitmap(file); } catch { return status('That file isn’t an image I can read.', true); } stop(); S.image = bmp; begin('image'); analyse(); }
   const src = () => (S.source === 'live' ? video : S.image), size = () => (S.source === 'live' ? [video.videoWidth, video.videoHeight] : [S.image.width, S.image.height]);
 
@@ -1401,12 +1575,17 @@ const Recorder = (() => {
       if (S.seen < (n < 2 || (soft && n < 6) ? 8 : n > 2 ? 0 : 1)) { draw(); return; }
       const held = S.result ? { key: S.solved, p: S.solvedP, result: S.result, pick: S.pick } : S.held; stale(); S.held = held; S.result = null; render(); // the same board may come right back, from behind a popup or a flash
     }
-    if ((S.seen === 14 || S.seen === 45) && !S.busy && S.solved === key && S.result && route() !== S.routed) stale(); // an exit mark that had faded came into sight
-    if (S.lost <= 1) { if (lookUp()) stale(); else if (S.head && !S.head.live) headUI(); solveIfNeeded(); } draw();
+    if ((S.seen === 14 || S.seen === 45) && !S.busy && S.solved === key && S.result && moreInSight()) stale(); // an exit mark that had faded came into sight
+    if (S.lost <= 1) { if (lookUp()) stale(); else if (S.head && !S.head.live) headUI(); lookDown(); solveIfNeeded(); } draw();
   }
   const covered = s => { for (let r = 0; r < s.rows; r++) { let n = 0, any = 0; for (let c = 0; c < s.cols; c++) { const p = s.p[r * s.cols + c]; if (p === E.EMPTY) n++; else if (p !== E.HOLE) any++; } if (n > 2 && !any) return true; } return false; }; // a banner such as “Out of moves!”
   const falling = s => { for (let c = 0; c < s.cols; c++) for (let r = 0; r < s.rows; r++) { const p = s.p[r * s.cols + c]; if (p === E.HOLE) continue; if (p === E.EMPTY) return true; break; } return false; };
   // Where candies come in and dragons leave, as far as it has been seen.
+  // Marks fade in and out. One that comes into sight changes the advice; one that fades is still there.
+  function moreInSight() {
+    const st = S.state, was = S.board || st, arrows = S.arrows, n = o => (o.feed || []).filter(Boolean).length + (o.exits || []).filter(Boolean).length + (o.belt || []).filter(j => j >= 0).length, now = route();
+    if (now !== S.routed && n(st) > n(was)) return true; st.feed = was.feed; st.exits = was.exits; st.belt = was.belt; S.arrows = arrows; return false;
+  }
   function route() { const w = S.frame ? V.flow(S.frame, S.state.p.map(p => (p === E.HOLE ? 0 : 1)), S.state.cols) : {}; S.state.feed = w.feed || null; S.state.exits = w.exits || null; const b = S.frame && V.belts(S.frame, S.state.p.map(p => (p === E.HOLE ? 0 : 1)), S.state.cols); S.arrows = b; S.state.belt = b ? R.join(b, S.links) : null; return [S.state.feed, S.state.exits, S.state.belt].join('|'); }
   function solveIfNeeded() {
     if (!S.state || S.busy || S.key === S.solved || (S.source === 'live' && S.seen < 2 && S.calm < 6)) return;
@@ -1415,12 +1594,11 @@ const Recorder = (() => {
     route(); const ready = E.hasMatch(S.state) || falling(S.state); // three in a row or a gap at the top: candies are still falling, or a square was misread
     S.odd = ready ? S.odd + 1 : 0; if (S.source === 'live' && ready && S.odd < 8) { status('Waiting for the candies to settle…'); return; }
     if (S.source === 'live' && S.odd >= 8 && S.prev && S.key !== S.forgot && !Object.keys(S.marks).length && R.follow(S.prev, snap(), S.away).step === 'new') { forget(); S.forgot = S.key; return; } // the “gaps” may be squares the last level had
-    S.misread = E.hasMatch(S.state); S.solved = S.key; S.solvedP = S.state.p.slice(); if (S.source === 'live' && !ready) follow(); S.routed = route(); S.busy = true; S.asked = performance.now(); S.result = null; S.job++; const opt = solveOptions(); S.asking = opt; S.board = S.state; team.forEach((w, k) => w.postMessage({ id: S.job, state: S.state, opt: { ...opt, seed: 12345 + k * 1000003 } })); render();
+    S.misread = E.hasMatch(S.state); S.solved = S.key; S.solvedP = S.state.p.slice(); if (S.source === 'live' && !ready) follow(); S.routed = route(); S.busy = true; S.asked = performance.now(); S.result = null; S.blind = ''; S.power = null; S.powerPick = null; S.turn = 0; S.job++; const opt = solveOptions(); S.asking = opt; S.blind = E.outlook(S.state, opt) ? '' : !opt.movesLeft ? 'I need the moves left to' : !opt.goals.length && !opt.orderColors.length ? 'I need the level’s goals to' : 'I can’t read how much is left to do, so I can’t'; if (opt.need && opt.need.blocker && S.head.need.blocker) S.only = E.counts(S.state, opt.need.blocker); if (S.only) S.state.only = S.only; S.board = S.state; team.forEach((w, k) => w.postMessage({ id: S.job, state: S.state, opt: { ...opt, seed: 12345 + k * 1000003 } })); render();
   }
-  function analyse() { if (!S.manual) { const g = find(); if (!g) { S.grid = null; status('I couldn’t find a board in that picture. Use “Set board by hand”.', true); draw(); return; } if (!S.grid || g.x !== S.grid.x || g.cols !== S.grid.cols) adopt(g); } S.key = read(); if (lookUp()) S.key = read(); else headUI(); stale(); solveIfNeeded(); draw(); }
+  function analyse() { if (!S.manual) { const g = find(); if (!g) { S.grid = null; status('I couldn’t find a board in that picture. Use “Set board by hand”.', true); draw(); return; } if (!S.grid || g.x !== S.grid.x || g.cols !== S.grid.cols) adopt(g); } S.key = read(); if (lookUp()) S.key = read(); else headUI(); lookDown(); stale(); solveIfNeeded(); draw(); }
 
   // ---- output ----
-  const odds = h => { const p = 100 * h.wins / h.n; return p < 1 ? 'under 1%' : p > 99 ? 'over 99%' : Math.round(p) + '%'; };
   function say(m, c = S.state.cols) {
     const r = (m.a / c | 0) + 1, k = m.a % c + 1; if (m.tap) return `Tap row ${r}, column ${k}`;
     const d = m.b - m.a; return `Row ${r}, column ${k}: swipe ${d === 1 ? 'right' : d === -1 ? 'left' : d > 0 ? 'down' : 'up'}`;
@@ -1431,25 +1609,31 @@ const Recorder = (() => {
     else if (S.source === 'live' && !S.grid && S.lostAt) { head = 'Board covered'; why = 'I’ll carry on when it’s back.'; }
     else if (S.busy) head = 'Thinking…';
     else if (R && !R.moves.length) { head = 'No moves available'; why = 'The game should shuffle the board.'; }
-    else if (R) { const m = R.moves[S.pick]; head = say(m); why = E.explain(m); const n = R.moves[1]; if (!S.pick && n && n.alive && m.value - n.value < 1.5 * Math.hypot(m.se, n.se)) why += '. Nearly tied with the next move.'; else why += '.'; const f = E.followUp(m); if (f && !(R.last && R.finish && R.depth < 2)) why += ` Likely next: ${say(f).replace('Row', 'row').replace(':', ',')}.`; if (m.ahead && m.ahead.n >= 60 && !(R.last && R.finish)) why += ` Played on quickly to the last move, ${odds(m.ahead)} of ${m.ahead.n} test games finish the level (a low estimate).`; if (R.last && R.finish) why += ` Finishes the level in about ${Math.round(100 * m.wins)}% of tries from here.`; }
+    else if (R) { const m = R.moves[S.pick]; head = say(m); why = E.explain(m); const n = R.moves[1]; if (!S.pick && n && n.alive && m.value - n.value < 1.5 * Math.hypot(m.se, n.se)) why += '. Nearly tied with the next move.'; else why += '.'; const f = E.followUp(m); if (f && !(R.last && R.finish && R.depth < 2)) why += ` Likely next: ${say(f).replace('Row', 'row').replace(':', ',')}.`;  }
     else if (S.grid && S.source) head = 'Watching the board';
     if (S.frozen && !S.trouble && S.source === 'live') why += ' (The shared picture hasn’t changed for a while. If your game has moved on, share it again.)';
     $('move').textContent = head; $('why').textContent = why; const show = R && R.moves.length > 1; $('otherbox').hidden = !show;
-    if (show) { const top = Math.max(1, R.moves[0].value); box.replaceChildren(...R.moves.slice(0, 5).map((m, i) => { const li = document.createElement('li'), b = document.createElement('button'), s = document.createElement('small'), bar = document.createElement('span'); b.append(`${i + 1}. ${say(m)}`); s.textContent = E.explain(m) + (m.ahead && m.ahead.n >= 60 ? `. Finishes ${odds(m.ahead)} of test games` : ''); bar.className = 'bar'; bar.style.width = Math.max(3, Math.min(100, 100 * m.value / top)) + '%'; b.append(s, bar); if (i === S.pick) b.style.color = 'var(--hot)'; b.onclick = () => { S.pick = i; render(); }; li.append(b); return li; })); }
+    if (show) { const top = Math.max(1, R.moves[0].value); box.replaceChildren(...R.moves.slice(0, 5).map((m, i) => { const li = document.createElement('li'), b = document.createElement('button'), s = document.createElement('small'), bar = document.createElement('span'); b.append(`${i + 1}. ${say(m)}`); s.textContent = E.explain(m) + (m.ahead && m.ahead.n >= 60 ? `. Chance to win ${pct(E.chance(m.ahead, S.movesLeft || 10))}` : ''); bar.className = 'bar'; bar.style.width = Math.max(3, Math.min(100, 100 * m.value / top)) + '%'; b.append(s, bar); if (i === S.pick) b.style.color = 'var(--hot)'; b.onclick = () => { S.pick = i; render(); }; li.append(b); return li; })); }
     if (S.cells && S.grid && !S.box && !S.trouble && S.source) {
       const un = S.cells.filter(c => c.conf < 0.6).length;
       if (S.misread && R) status('There’s already a match on the board I read, so a square may be misread. Turn on “Show what I read” and click it to fix.', true);
       else if (un) status(`Not sure about ${un} square${un > 1 ? 's' : ''} (dashed). Click ${un > 1 ? 'one' : 'it'} to tell me what it is.`, true);
       else if (R || S.busy) status(`Reading a ${S.grid.cols} × ${S.grid.rows} board.` + (R ? ` Compared ${R.moves.length} moves over ${R.moves.reduce((a, m) => a + m.sims, 0)} simulated futures.` : ''));
     }
+    oddsUI(); powerUI();
     if (Rec.on) Rec.says($('move').textContent + ' | ' + $('status').textContent);
     draw();
   }
-  function arrow(x, a, b, g) {
+  function arrow(x, a, b, g, ink = '#ff2f8e') {
     const at = i => [g.x + (i % g.cols + 0.5) * g.pw, g.y + ((i / g.cols | 0) + 0.5) * g.ph], [ax, ay] = at(a), [bx, by] = at(b), u = Math.min(g.pw, g.ph), t = Math.atan2(by - ay, bx - ax);
     const ring = (i, col) => { const [cx, cy] = at(i); x.lineWidth = u * 0.13; x.strokeStyle = '#fff'; x.beginPath(); x.roundRect(cx - g.pw * 0.47, cy - g.ph * 0.47, g.pw * 0.94, g.ph * 0.94, u * 0.2); x.stroke(); x.lineWidth = u * 0.075; x.strokeStyle = col; x.stroke(); };
-    ring(b, '#ff2f8e'); ring(a, '#ff2f8e'); if (a === b) return;
-    const L = Math.hypot(bx - ax, by - ay); x.save(); x.translate(ax, ay); x.rotate(t); x.beginPath(); x.moveTo(-u * 0.12, -u * 0.1); x.lineTo(L - u * 0.12, -u * 0.1); x.lineTo(L - u * 0.12, -u * 0.27); x.lineTo(L + u * 0.27, 0); x.lineTo(L - u * 0.12, u * 0.27); x.lineTo(L - u * 0.12, u * 0.1); x.lineTo(-u * 0.12, u * 0.1); x.closePath(); x.lineJoin = 'round'; x.lineWidth = u * 0.14; x.strokeStyle = '#fff'; x.stroke(); x.fillStyle = '#ff2f8e'; x.fill(); x.restore();
+    ring(b, ink); ring(a, ink); if (a === b) return;
+    const L = Math.hypot(bx - ax, by - ay); x.save(); x.translate(ax, ay); x.rotate(t); x.beginPath(); x.moveTo(-u * 0.12, -u * 0.1); x.lineTo(L - u * 0.12, -u * 0.1); x.lineTo(L - u * 0.12, -u * 0.27); x.lineTo(L + u * 0.27, 0); x.lineTo(L - u * 0.12, u * 0.27); x.lineTo(L - u * 0.12, u * 0.1); x.lineTo(-u * 0.12, u * 0.1); x.closePath(); x.lineJoin = 'round'; x.lineWidth = u * 0.14; x.strokeStyle = '#fff'; x.stroke(); x.fillStyle = ink; x.fill(); x.restore();
+  }
+  const COOL = '#00a3e8'; // power-ups are blue, like the game's own buttons
+  function mark(x, m, g) {
+    if (m.a < 0) return; if (m.use === 'switch') return arrow(x, m.a, m.b, g, COOL); arrow(x, m.a, m.a, g, COOL); const u = Math.min(g.pw, g.ph), cx = g.x + (m.a % g.cols + 0.5) * g.pw, cy = g.y + ((m.a / g.cols | 0) + 0.5) * g.ph, up = m.b === E.SV;
+    const line = (w, c) => { x.lineWidth = w; x.strokeStyle = c; x.lineCap = 'round'; x.beginPath(); if (m.use === 'hammer') { x.arc(cx, cy, u * 0.17, 0, 7); x.moveTo(cx, cy - u * 0.3); x.lineTo(cx, cy + u * 0.3); x.moveTo(cx - u * 0.3, cy); x.lineTo(cx + u * 0.3, cy); } else for (const d of [-0.18, 0, 0.18]) { x.moveTo(up ? cx + d * u : cx - u * 0.28, up ? cy - u * 0.28 : cy + d * u); x.lineTo(up ? cx + d * u : cx + u * 0.28, up ? cy + u * 0.28 : cy + d * u); } x.stroke(); x.lineCap = 'butt'; }; line(u * 0.13, '#fff'); line(u * 0.065, COOL);
   }
   const tag = c => (c.p === E.HOLE ? '' : (c.lock === 1 ? '⛓' : c.lock === 2 ? '▣' : '') + (c.p === E.BOMB ? '✺' : c.p === E.UNKNOWN ? '?' : c.p < 64 ? ['', '≡', '|||', '▢', '><>'][E.specOf(c.p)] : { [E.T.FROST]: 'F' + E.layersOf(c.p), [E.T.SWIRL]: '@', [E.T.CHOC]: 'C', [E.T.INGR]: '↓', [E.T.GUM]: 'G' + E.layersOf(c.p), [E.T.TOFFEE]: 'T' + E.layersOf(c.p), [E.T.MACHINE]: 'M' }[E.typeOf(c.p)] || '#'));
   function paint(cv, marks) {
@@ -1461,7 +1645,7 @@ const Recorder = (() => {
       if (S.show && !S.whole) { if (c.p === E.HOLE) { x.fillStyle = '#000a'; x.fillRect(X, Y, g.pw, g.ph); return; } const t = tag(c), w = u * (t ? 0.24 + 0.17 * [...t].length : 0.3); x.fillStyle = '#160c1ae0'; x.beginPath(); x.roundRect(X + 2, Y + 2, w + u * 0.12, u * 0.34, u * 0.1); x.fill(); x.fillStyle = HEX[E.colorOf(c.p)] || '#fff'; x.beginPath(); x.arc(X + u * 0.18, Y + u * 0.18, u * 0.1, 0, 7); x.fill(); x.fillStyle = '#fff'; x.font = `700 ${u * 0.24}px system-ui`; x.fillText(t, X + u * 0.31, Y + u * 0.27); if (c.jelly) { x.fillStyle = '#9fc4ff'; x.fillRect(X + 4, Y + g.ph - u * 0.1, (g.pw - 8) * (c.jelly > 1 ? 1 : 0.5), u * 0.07); } }
     });
     if (marks && S.show && !S.whole && S.state && S.state.belt) S.state.belt.forEach((j, i) => { if (j < 0) return; const X = g.x + (i % g.cols + 0.5) * g.pw, Y = g.y + ((i / g.cols | 0) + 0.88) * g.ph, near = Math.abs(j - i) === 1 || Math.abs(j - i) === g.cols, t = near ? Math.atan2((j / g.cols | 0) - (i / g.cols | 0), j % g.cols - i % g.cols) : 0; x.save(); x.translate(X, Y); x.rotate(t); x.strokeStyle = '#4fe3ff'; x.lineWidth = u * 0.06; x.beginPath(); if (near) { x.moveTo(-u * 0.06, -u * 0.08); x.lineTo(u * 0.05, 0); x.lineTo(-u * 0.06, u * 0.08); } else x.arc(0, 0, u * 0.06, 0, 7); x.stroke(); x.restore(); });
-    if (S.result && S.result.moves.length && !S.trouble) { const m = S.result.moves[S.pick]; arrow(x, m.a, m.b, g); }
+    if (S.result && S.result.moves.length && !S.trouble) { const m = S.result.moves[S.pick], o = shownPower(); arrow(x, m.a, m.b, g); if (o) mark(x, o.m, g); }
     if (marks && F) { const X = g.x + F.i % g.cols * g.pw, Y = g.y + (F.i / g.cols | 0) * g.ph; x.lineWidth = u * 0.1; x.strokeStyle = '#1b0f20'; x.strokeRect(X + 2, Y + 2, g.pw - 4, g.ph - 4); x.lineWidth = u * 0.055; x.strokeStyle = '#fff'; x.strokeRect(X + 2, Y + 2, g.pw - 4, g.ph - 4); }
   }
   function draw() {
@@ -1482,7 +1666,7 @@ const Recorder = (() => {
     if (step === 'new' && had && S.source === 'live' && !Object.keys(S.marks).length) { forget(); S.solved = S.key; S.solvedP = S.state.p.slice(); t = snap(); }
     if (step === 'next' && had && S.arrows) S.links = R.watchBelts(S.arrows, S.links, had, t); // which belt feeds which
     if (!S.bare) S.bare = S.cells.map((c, i) => c.p === E.HOLE && c.conf > 0.9 && !S.ever[i]); // the level's first settled board shows where its gaps are
-    if (step === 'new') S.fishYes = S.fishNo = 0; if (fish > 0) S.fishYes++; if (fish < 0) S.fishNo++;
+    if (step === 'new') { S.fishYes = S.fishNo = 0; S.hues = null; if (had) { S.odds = null; S.lastNeed = {}; S.only = 0; } } if (step !== 'same' && S.odds) { if (S.odds.fresh) S.odds.was = S.odds.p; } if (S.odds) S.odds.fresh = false; if (fish > 0) S.fishYes++; if (fish < 0) S.fishNo++;
     if (fish && prefs.auto) { const rule = R.fishRule(S.fishYes, S.fishNo); if (rule !== null) prefs.fish = $('fish').checked = rule; }
     if (shown && performance.now() - S.head.live < 3000) { /* the game shows the number */ } else if (step === 'new' && had) setMoves(null); else if (step === 'next' && S.movesLeft) setMoves(S.movesLeft - 1 || null);
     t.movesLeft = S.movesLeft; S.prev = t;
@@ -1509,11 +1693,11 @@ const Recorder = (() => {
 
   // ---- always-on-top window ----
   let pip = null;
-  function drawPop() { if (!pip) return; const d = pip.document, c = d.querySelector('canvas'); const on = S.grid && S.cells && S.source; c.style.display = on ? '' : 'none'; if (on) paint(c, false); d.querySelector('b').textContent = $('move').textContent; d.querySelector('p').textContent = $('why').textContent; d.querySelector('button').hidden = !!S.source; }
+  function drawPop() { if (!pip) return; const d = pip.document, c = d.querySelector('canvas'); const on = S.grid && S.cells && S.source; c.style.display = on ? '' : 'none'; if (on) paint(c, false); d.querySelector('b').textContent = $('move').textContent; d.querySelector('p').textContent = $('why').textContent; d.getElementById('odds').textContent = S.odds ? 'Chance to beat this level: ' + pct(S.odds.p) + (S.odds.fresh ? '' : ' …') : ''; { const o = shownPower(), e = d.getElementById('power'); e.hidden = !(o && o.use); if (o && o.use) e.textContent = $('powersay').textContent; } d.querySelector('button').hidden = !!S.source; }
   $('pop').onclick = async () => {
     if (pip) { pip.close(); return; }
     try { pip = await documentPictureInPicture.requestWindow({ width: 340, height: 470 }); } catch (e) { return status('The pop-out couldn’t open: ' + e.message, true); }
-    pip.document.body.innerHTML = '<style>body{margin:0;background:#150d19;color:#f6ecf6;font:14px/1.35 system-ui;display:flex;flex-direction:column;height:100vh}canvas{min-height:0;flex:1;width:100%;object-fit:contain}div{padding:8px 12px 12px}b{font-size:18px;display:block}p{margin:3px 0 0;color:#cdbbd2;font-size:13px}</style><canvas></canvas><div><i hidden style="font-style:normal;float:right;color:#ff7a7a;font-size:13px">● Recording</i><b></b><p></p><button hidden style="font:inherit;font-weight:600;margin-top:8px;padding:8px 14px;border:0;border-radius:10px;background:#ff5fa6;color:#2b0a1b">Share again</button></div>'; pip.document.querySelector('button').onclick = share;
+    pip.document.body.innerHTML = '<style>body{margin:0;background:#150d19;color:#f6ecf6;font:14px/1.35 system-ui;display:flex;flex-direction:column;height:100vh}canvas{min-height:0;flex:1;width:100%;object-fit:contain}div{padding:8px 12px 12px}b{font-size:18px;display:block}p{margin:3px 0 0;color:#cdbbd2;font-size:13px}</style><canvas></canvas><div><u id="odds" style="display:block;text-decoration:none;font-weight:700;color:#8fdcff;margin-bottom:2px"></u><i hidden style="font-style:normal;float:right;color:#ff7a7a;font-size:13px">● Recording</i><b></b><p></p><p id="power" hidden style="background:#003e5c;color:#d8f3ff;padding:7px 10px;border-radius:9px;margin-top:8px;font-weight:600"></p><button hidden style="font:inherit;font-weight:600;margin-top:8px;padding:8px 14px;border:0;border-radius:10px;background:#ff5fa6;color:#2b0a1b">Share again</button></div>'; pip.document.querySelector('button').onclick = share;
     $('pop').textContent = 'Close pop-out'; pip.addEventListener('pagehide', () => { pip = null; $('pop').textContent = 'Pop out on top'; }); drawPop(); recUI();
   };
 
@@ -1582,7 +1766,7 @@ const Recorder = (() => {
   addEventListener('paste', e => { const f = [...(e.clipboardData ? e.clipboardData.files : [])].find(q => q.type.startsWith('image/')); if (f) openImage(f); });
   addEventListener('dragover', e => e.preventDefault()); addEventListener('drop', e => { e.preventDefault(); openImage(e.dataTransfer.files[0]); });
   if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) $('unsupported').hidden = false;
-  recUI();
+  recUI(); oddsUI(); powerUI();
   window.__candy = S; // handy for the end-to-end test
 })();
 </script>

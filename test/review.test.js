@@ -93,3 +93,10 @@ test('the last board, with no moves left, still belongs to the level that just e
   const a = { ...snap(deal(3)), movesLeft: 3 }, b = { ...snap(deal(8)), movesLeft: 0 }; assert.equal(R.follow(a, b).step, 'next'); assert.equal(R.follow(a, b, true).step, 'next');
   assert.equal(R.follow({ ...a, movesLeft: 0 }, b, true).step, 'next', 'and a second look at it'); assert.equal(R.follow(a, { ...b, movesLeft: 24 }).step, 'new'); assert.equal(R.follow({ ...a, movesLeft: 0 }, { ...b, movesLeft: 24 }).step, 'new', 'the next try'); assert.equal(R.follow({ ...a, movesLeft: 20 }, b, true).step, 'new');
 });
+test('the bar of power-ups shows which ones the player has', () => {
+  const H = require('../src/header.js'), V = require('../src/vision.js'), M = require('../src/model.js'); V.load(M); H.load(M);
+  const w = 580, h = 1100, pw = 60, img = { width: w, height: h, data: new Uint8ClampedArray(w * h * 4).fill(225) }, disc = (cx, cy, r, [a, b, c]) => { for (let y = Math.floor(cy - r); y <= cy + r; y++) for (let x = Math.floor(cx - r); x <= cx + r; x++) if ((x - cx) ** 2 + (y - cy) ** 2 <= r * r) { const i = (y * w + x) * 4; img.data[i] = a; img.data[i + 1] = b; img.data[i + 2] = c; } };
+  const g = { x: 20, y: 200, pw, ph: 64, rows: 9, cols: 9 }, cy = 980; assert.equal(H.bar(img, g), null);
+  [-2.19, -0.76, 0.66, 2.09, 3.52].forEach((o, k) => { const cx = 290 + o * pw; disc(cx, cy, 0.62 * pw, [30, 180, 225]); disc(cx, cy, 0.35 * pw, [235, 80, 140]); disc(cx + 0.49 * pw, cy + 0.43 * pw, 0.24 * pw, k % 2 ? [60, 185, 50] : [255, 248, 228]); });
+  assert.deepEqual(H.bar(img, g), ['switch', 'ufo', 'hammer', 'party', 'brush'].map((use, k) => ({ use, count: k % 2 ? 0 : null })));
+});

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Candy Optimizer</title>
 <style>
-:root{color-scheme:light dark;--bg:light-dark(#faf5f7,#1b1220);--panel:light-dark(#fff,#271a2e);--ink:light-dark(#2b1330,#f6ecf6);--soft:light-dark(#715a75,#b9a3bf);--line:light-dark(#e9dce6,#3d2b46);--hot:light-dark(#c81d6e,#ff5fa6);--hotink:light-dark(#fff,#2b0a1b);--warn:light-dark(#8a5200,#ffc46b);--warnbg:light-dark(#fff1d9,#3b2a12)}
+:root{color-scheme:light dark;--bg:light-dark(#faf5f7,#1b1220);--panel:light-dark(#fff,#271a2e);--ink:light-dark(#2b1330,#f6ecf6);--soft:light-dark(#715a75,#b9a3bf);--line:light-dark(#e9dce6,#3d2b46);--hot:light-dark(#c81d6e,#ff5fa6);--hotink:light-dark(#fff,#2b0a1b);--cool:light-dark(#0077ab,#5cc8f5);--coolink:light-dark(#fff,#04222f);--warn:light-dark(#8a5200,#ffc46b);--warnbg:light-dark(#fff1d9,#3b2a12)}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 ui-rounded,"SF Pro Rounded","Segoe UI Variable Text","Segoe UI",system-ui,sans-serif}
 header{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;padding:12px 20px;border-bottom:1px solid var(--line)}
@@ -27,10 +27,14 @@ main{display:grid;grid-template-columns:minmax(0,1fr) 370px;gap:20px;padding:20p
 #status{font-size:14px;color:var(--soft);min-height:21px;margin:10px 2px}
 #status.warn{color:var(--warn);background:var(--warnbg);padding:8px 12px;border-radius:10px}
 #move{font-size:22px;font-weight:750;line-height:1.25;margin:0 0 6px;text-wrap:balance}#why{margin:0;color:var(--soft)}
-#others{list-style:none;margin:0;padding:0}
-#others button{display:block;width:100%;text-align:left;border:0;border-top:1px solid var(--line);border-radius:0;padding:10px 2px;font-weight:600;background:none}
-#others small{display:block;color:var(--soft);font-weight:400;font-size:13px}
+#others,#powers{list-style:none;margin:0;padding:0}
+#others button,#powers button{display:block;width:100%;text-align:left;border:0;border-top:1px solid var(--line);border-radius:0;padding:10px 2px;font-weight:600;background:none}
+#others small,#powers small{display:block;color:var(--soft);font-weight:400;font-size:13px}
 .bar{display:block;height:4px;border-radius:2px;background:var(--hot);margin-top:6px;opacity:.7}
+#odds{font-size:34px;font-weight:800;line-height:1.1;margin:0;font-variant-numeric:tabular-nums}#odds.old{opacity:.55}
+#oddsbar{height:8px;border-radius:4px;background:var(--line);margin-top:8px;overflow:hidden}#oddsfill{display:block;height:100%;border-radius:4px;background:var(--cool);transition:width .4s}@media(prefers-reduced-motion:reduce){#oddsfill{transition:none}}
+#powersay{margin:0 0 6px;font-weight:600}#powercard.go{border-color:var(--cool);box-shadow:0 0 0 1px var(--cool)}#powercard.go #powersay{font-size:17px;line-height:1.3}#powers button[aria-pressed=true]{color:var(--cool)}
+#owned button[aria-pressed=true]{background:var(--cool);color:var(--coolink)}
 .chips{display:flex;flex-wrap:wrap;gap:6px}
 .chips button{min-height:34px;padding:5px 11px;font-size:14px}
 .chips button[aria-pressed=true]{background:var(--hot);color:var(--hotink);border-color:transparent}
@@ -51,7 +55,7 @@ select{font:inherit;padding:7px 10px;min-height:36px;border:1px solid var(--line
 </head>
 <body>
 <header>
-  <h1>Candy Optimizer <span class="hint" style="font-weight:400">version 16</span></h1>
+  <h1>Candy Optimizer <span class="hint" style="font-weight:400">version 17</span></h1>
   <button id="share" class="main">Share game window</button>
   <button id="pop" hidden>Pop out on top</button>
   <button id="again" hidden>Find board again</button>
@@ -102,6 +106,9 @@ select{font:inherit;padding:7px 10px;min-height:36px;border:1px solid var(--line
   </section>
   <aside>
     <div class="card" aria-live="polite"><h2>Best move</h2><p id="move">Waiting for a board</p><p id="why"></p></div>
+    <div class="card"><h2>Chance to beat this level</h2><p id="odds">–</p><div id="oddsbar" hidden><span id="oddsfill"></span></div><p id="oddssay" class="hint" style="margin:8px 0 0"></p></div>
+    <div class="card" id="powercard"><h2>Power-ups</h2><p id="powersay" role="status"></p><ul id="powers" class="picks" hidden></ul>
+      <p id="ownsay" class="hint" style="margin:12px 0 8px"></p><div class="chips" id="owned"></div></div>
     <div class="card" id="otherbox" hidden><h2>Top moves</h2><ul id="others"></ul></div>
     <div class="card"><h2>What does this level ask for?</h2>
       <label class="opt" style="margin:0 0 10px"><input type="checkbox" id="auto"> <span>Set this for me</span></label>
